@@ -41,19 +41,20 @@ const {
 } = require("./elektrines/solarHub");
 
 const {
+  syncAllTractorsCloudData,
   getJohnDeereLoginUrl,
   exchangeDeereCode,
-  syncJohnDeereData,
   pushFieldsToJohnDeere,
   uploadVraZipToJohnDeere,
   disconnectJohnDeere,
-} = require("./johnDeereSync");
-
-const {
+  connectClaasAccount,
+  pushFieldsToClaas,
+  uploadVraZipToClaas,
+  disconnectClaas,
   registerJurgisGpsTracker,
   deleteJurgisGpsTracker,
   handleJurgisGpsWebhook,
-} = require("./jurgisGpsSync");
+} = require("./traktoriai/tractorsHub");
 
 // Importuojame Išmaniųjų Pranešimų pagalbininką
 const { 
@@ -65,6 +66,7 @@ const {
 const CDSE_INSTANCE_ID = "2ecdf3ed-4338-4577-a502-11dd5b2df254";
 const axios = require("axios");
 const { checkAndRegisterSatellitePass } = require("./satellitePassSync");
+const { askRelayAiAssistant } = require("./relayAiAssistant");
 
 // 🔄 BENDRAS VISŲ DUOMENŲ ATNAUJINIMAS IR PRANEŠIMŲ TIKRINIMAS
 async function syncAllAgroData(isManual = false) {
@@ -1047,7 +1049,7 @@ exports.johnDeereAuthCallback = onRequest(
       });
 
       try {
-        await syncJohnDeereData(db, admin, userId);
+        await syncAllTractorsCloudData(db, admin, userId);
       } catch (syncErr) {
         console.warn("John Deere duomenų nuskaitymo įspėjimas:", syncErr.message);
       }
@@ -1066,7 +1068,7 @@ exports.getJohnDeereData = onRequest(
     try {
       const userId = req.query.userId;
       if (!userId) return res.status(400).json({ error: "Trūksta userId" });
-      const data = await syncJohnDeereData(db, admin, userId);
+      const data = await syncAllTractorsCloudData(db, admin, userId);
       res.json({ success: true, ...data });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -1243,6 +1245,61 @@ exports.controlSolarBattery = onRequest({ cors: true, invoker: "public" }, async
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
     const out = await controlSolarBatteryByDevice(db, admin, body.userId, body.deviceDocId, body.action);
+    res.json(out);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ========================================================
+// 🟢 25. CLAAS CONNECT / TELEMATICS (CEMIS 1200)
+// ========================================================
+exports.connectClaasAccount = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    const out = await connectClaasAccount(db, admin, body || {});
+    res.json({ success: true, ...out });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+exports.disconnectClaasAccount = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    await disconnectClaas(db, admin, body?.userId || req.query.userId);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+exports.syncFieldsToClaas = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    const out = await pushFieldsToClaas(db, admin, body.userId, body.fields || []);
+    res.json({ success: true, ...out });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+exports.sendVraFileToClaas = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    const task = await uploadVraZipToClaas(db, admin, body.userId, body);
+    res.json({ success: true, task });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+// ========================================================
+// 🤖 26. SHELLY RELĖS AI INŽINIERIUS IR TAISYKLIŲ ASISTENTAS
+// ========================================================
+exports.askRelayAiAssistant = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    const out = await askRelayAiAssistant(db, admin, body);
     res.json(out);
   } catch (err) {
     res.status(500).json({ error: err.message });

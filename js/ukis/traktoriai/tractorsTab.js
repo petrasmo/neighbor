@@ -1,6 +1,6 @@
-// js/traktoriai/tractorsTab.js
-import { db } from '../core/firebase.js';
-import { showBottomToast, showDialog } from '../core/ui.js';
+// js/ukis/traktoriai/tractorsTab.js
+import { db } from '../../core/firebase.js';
+import { showBottomToast, showDialog } from '../../core/ui.js';
 import {
     renderTractorFleetCardsSection,
     bindFleetCardsEvents,
@@ -10,7 +10,7 @@ import {
 import { renderTractorWorkOrdersSection, bindWorkOrdersEvents, refreshWorkOrdersTractorDropdown } from './tractorWorkOrders.js';
 import { renderTractorBrandsHubSection, bindBrandsHubEvents } from './tractorBrandsHub.js';
 
-let cachedDeereState = { isConnected: false, fields: [], machines: [], organization: null };
+let cachedDeereState = { isConnected: false, fields: [], machines: [], organization: null, claas: null };
 let cachedUserFields = [];
 let activeSubTab = 'telemetry'; // 'telemetry' | 'orders' | 'brands'
 
@@ -93,7 +93,7 @@ export async function initTractorsTab(currentUser, userData) {
                 </button>
             </div>
 
-            <!-- 1 SKIRTUKAS: TURIMOS TECHNIKOS SĄRAŠAS (KORTELĖS + BOTTOM SHEET PULTAS) -->
+            <!-- 1 SKIRTUKAS: TURIMOS TECHNIKOS SĄRAŠAS -->
             <div id="subview-tractor-telemetry" class="w-full">
                 <div id="fleet-cards-dynamic-box" class="w-full"></div>
             </div>
@@ -188,21 +188,25 @@ async function refreshCloudStatusAndRender(currentUser, userData) {
     try {
         const res = await fetch(`https://us-central1-neighborpm-b9968.cloudfunctions.net/getJohnDeereData?userId=${currentUser.uid}`);
         const data = await res.json();
-        console.log("🦌 John Deere API atsakymas:", data);
         cachedDeereState = data;
 
         if (pill) {
+            const badges = [];
             if (data.isConnected && !data.needsOrgConnection) {
-                const orgName = data.organization?.name || "John Deere";
-                pill.innerHTML = `
-                    <span class="w-2.5 h-2.5 rounded-full bg-green-500"></span>
-                    <span class="text-green-400">🦌 ${orgName} (ID: ${data.organization?.id || 'OK'})</span>
-                `;
+                badges.push(`<span class="text-green-400">🦌 ${data.organization?.name || 'John Deere'}</span>`);
             } else if (data.isConnected && data.needsOrgConnection) {
-                pill.innerHTML = `
-                    <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping"></span>
-                    <span class="text-amber-400">🦌 Reikia patvirtinti organizaciją</span>
-                `;
+                badges.push(`<span class="text-amber-400">🦌 JD (Patvirtinti org.)</span>`);
+            }
+            if (data.claas?.isConnected) {
+                badges.push(`<span class="text-lime-400">🟢 CLAAS Connect</span>`);
+            }
+            const gpsCount = (data.machines || []).filter(m => m.isJurgisGps).length;
+            if (gpsCount > 0) {
+                badges.push(`<span class="text-emerald-400">📡 Teltonika (${gpsCount})</span>`);
+            }
+
+            if (badges.length > 0) {
+                pill.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-green-500"></span> ${badges.join(' <span class="text-slate-500">•</span> ')}`;
             } else {
                 pill.innerHTML = `
                     <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
@@ -211,7 +215,7 @@ async function refreshCloudStatusAndRender(currentUser, userData) {
             }
         }
     } catch (e) {
-        console.warn("John Deere statuso klaida:", e.message);
+        console.warn("Technikos Cloud statuso klaida:", e.message);
     }
 
     if (fleetBox) {

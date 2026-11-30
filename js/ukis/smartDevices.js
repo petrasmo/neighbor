@@ -60,6 +60,8 @@ export function initSmartDevicesTab(currentUser, userData) {
                     <div class="text-center py-8 text-slate-500 text-xs">Kraunami išmanieji įrenginiai...</div>
                 </div>
             </div>
+            <!-- 🤖 TIK ADMINUI: ŪKININKŲ PRAŠOMOS NAUJOS AI TAISYKLĖS -->
+            <div id="admin-ai-rule-requests-box" class="hidden"></div>
 
         </div>
 
@@ -185,6 +187,7 @@ export function initSmartDevicesTab(currentUser, userData) {
     setupSmartDevicesEvents(currentUser);
     listenToSmartDevices(currentUser);
     listenToNordPoolForDaikin();
+    listenToAdminAiRuleRequests(currentUser, userData);
 }
 
 function isSmartIotDevice(dev) {
@@ -940,5 +943,111 @@ function listenToNordPoolForDaikin() {
                 }
             }
         }
+    });
+}
+
+let unsubscribeAiRequests = null;
+
+function listenToAdminAiRuleRequests(currentUser, userData) {
+    const isAdmin = currentUser && (userData?.role === 'admin' || currentUser.email === 'petrasmo@gmail.com');
+    const box = document.getElementById('admin-ai-rule-requests-box');
+    if (!isAdmin || !box) return;
+
+    if (unsubscribeAiRequests) unsubscribeAiRequests();
+
+    unsubscribeAiRequests = db.collection("ai_rule_requests").onSnapshot(snap => {
+        const items = [];
+        snap.forEach(doc => items.push({ id: doc.id, ...doc.data() }));
+
+        if (items.length === 0) {
+            box.classList.add('hidden');
+            box.innerHTML = '';
+            return;
+        }
+
+        items.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        box.classList.remove('hidden');
+
+        const cardsHtml = items.map(req => {
+            const dtStr = req.createdAt?.toDate
+                ? req.createdAt.toDate().toLocaleString('lt-LT', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+                : 'Ką tik';
+
+            const argonPrompt = `Argonai, suprogramuok šią naują Shelly relės taisyklę į relayControlTab.js, relayAiAssistant.js ir relayRulesEngine.js:\n- Taisyklės pavadinimas: ${req.featureTitle}\n- Ūkininko prašymas: "${req.userPrompt}"\n- Techninė užduotis: ${req.technicalNoteForPetras}`;
+
+            return `
+                <div class="bg-tractorBg border border-amber-500/40 rounded-2xl p-4 space-y-2.5 text-xs">
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                            <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/40 font-extrabold text-[10px] uppercase">
+                                🤖 Naujos taisyklės poreikis • ${dtStr}
+                            </span>
+                            <h4 class="font-bold text-sm mt-1" style="color: var(--text-main);">
+                                ${req.featureTitle || 'Nauja Shelly taisyklė'}
+                            </h4>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                            <button type="button" data-copy-argon="${encodeURIComponent(argonPrompt)}" class="btn-copy-argon-task h-9 px-3.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-[11px] uppercase tracking-wider shadow cursor-pointer transition flex items-center gap-1.5">
+                                <span>📋</span> <span>Kopijuoti užduotį Argonui</span>
+                            </button>
+                            <button type="button" data-del-ai-req="${req.id}" class="btn-delete-ai-req h-9 px-3 bg-tractorSurface hover:bg-red-500/20 text-red-400 border border-tractorBorder rounded-xl font-bold text-xs cursor-pointer transition" title="Pažymėti kaip atliktą / Ištrinti">
+                                ✅ Atlikta
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="p-2.5 bg-tractorSurface rounded-xl border border-tractorBorder space-y-1">
+                        <div class="text-slate-400">💬 <strong>Ką parašė / pasakė ūkininkas (${req.deviceName || 'Shelly'}):</strong></div>
+                        <div class="italic font-medium" style="color: var(--text-main);">„${req.userPrompt || ''}“</div>
+                    </div>
+
+                    <div class="p-2.5 bg-green-500/10 rounded-xl border border-green-500/30 space-y-1">
+                        <div class="text-green-400 font-bold">🧠 AI Inžinieriaus techninė užduotis:</div>
+                        <div class="text-slate-300 leading-relaxed">${req.technicalNoteForPetras || ''}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        box.innerHTML = `
+            <div class="bg-tractorSurface border-2 border-amber-500/60 rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
+                <div class="flex items-center justify-between border-b border-tractorBorder/70 pb-2.5">
+                    <h3 class="font-oswald text-base sm:text-lg font-bold uppercase tracking-wider flex items-center gap-2 text-amber-400">
+                        <span>📬</span> <span>Ūkininkų Prašomos Naujos Shelly Taisyklės (Tik Adminui)</span>
+                        <span class="bg-amber-500/20 text-amber-300 px-2.5 py-0.5 rounded-full text-xs font-mono">${items.length}</span>
+                    </h3>
+                    <span class="text-[11px] text-slate-400">Spauskite „Kopijuoti užduotį Argonui“ ir įklijuokite į pokalbį!</span>
+                </div>
+                <div class="space-y-2.5">${cardsHtml}</div>
+            </div>
+        `;
+
+        box.querySelectorAll('.btn-copy-argon-task').forEach(btn => {
+            btn.onclick = async () => {
+                const text = decodeURIComponent(btn.getAttribute('data-copy-argon') || '');
+                try {
+                    await navigator.clipboard.writeText(text);
+                } catch (e) {
+                    const tmp = document.createElement('textarea');
+                    tmp.value = text;
+                    document.body.appendChild(tmp);
+                    tmp.select();
+                    document.execCommand('copy');
+                    tmp.remove();
+                }
+                showBottomToast("📋 Užduotis Argonui nukopijuota! Įklijuokite ją į mūsų pokalbį.");
+            };
+        });
+
+        box.querySelectorAll('.btn-delete-ai-req').forEach(btn => {
+            btn.onclick = async () => {
+                const reqId = btn.getAttribute('data-del-ai-req');
+                await db.collection("ai_rule_requests").doc(reqId).delete();
+                showBottomToast("✅ Užklausa pažymėta kaip atlikta ir pašalinta.");
+            };
+        });
+    }, err => {
+        console.warn("ai_rule_requests skaitymo įspėjimas:", err.message);
     });
 }

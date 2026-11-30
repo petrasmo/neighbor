@@ -1,5 +1,5 @@
-// js/traktoriai/tractorBrandsHub.js
-import { showBottomToast, showDialog } from '../core/ui.js';
+// js/ukis/traktoriai/tractorBrandsHub.js
+import { showBottomToast, showDialog } from '../../core/ui.js';
 
 let phoneBeaconInterval = null;
 let activeBeaconImei = null;
@@ -9,6 +9,11 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
     const orgName = deereState?.organization?.name || "JurgisAgro";
     const orgId = deereState?.organization?.id || "10592620";
     const deereFieldsCount = (deereState?.fields || []).length;
+
+    const isClaasConnected = !!deereState?.claas?.isConnected;
+    const claasOrgName = deereState?.claas?.organization?.name || "JurgisAgro";
+    const claasOrgId = deereState?.claas?.organization?.id || "0300045998";
+    const claasFieldsCount = (deereState?.claas?.fields || []).length;
 
     const returnUri = encodeURIComponent(`${window.location.origin}/?tab=14&jd=connected`);
     const rawConnUrl = deereState?.connectionsUrl || deereState?.manageConnectionsUrl || "https://connections.deere.com/connections/0oay3prpfukTojw365d7/select-organizations";
@@ -33,18 +38,14 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                         <button type="button" data-beacon-imei="${t.imei}" class="btn-toggle-phone-beacon px-3 py-1.5 rounded-lg font-extrabold text-[11px] cursor-pointer transition ${isBeaconing ? 'bg-amber-500 text-slate-950 animate-pulse' : 'bg-tractorPrimary text-white'}">
                             ${isBeaconing ? '⏹️ Stabdyti Telefono GPS' : '📱 Testuoti su Telefono GPS'}
                         </button>
-                        <button type="button" data-del-tracker="${t.id}" class="btn-delete-jurgis-tracker px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/30 rounded-lg font-bold cursor-pointer transition">
-                            🗑️
-                        </button>
+                        <button type="button" data-del-tracker="${t.id}" class="btn-delete-jurgis-tracker px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/30 rounded-lg font-bold cursor-pointer transition">🗑️</button>
                     </div>
-                </div>
-            `;
+                </div>`;
         }).join('');
 
     return `
         <div class="space-y-5">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                
                 <!-- 1. JOHN DEERE -->
                 <div class="bg-tractorSurface border-2 ${isDeereConnected ? 'border-green-500' : 'border-tractorBorder'} rounded-2xl p-5 shadow-xl flex flex-col justify-between space-y-4">
                     <div class="space-y-2">
@@ -60,17 +61,13 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                                 ${isDeereConnected ? `🟢 Sujungta (ID: ${orgId})` : '🟡 Neprijungta'}
                             </span>
                         </div>
-                        <p class="text-xs text-slate-300 leading-relaxed">
-                            Tiesioginis dvipusis OAuth2 ryšys: NMA laukų ribų sinchronizavimas, belaidis VRA Shapefile (.ZIP) siuntimas į CommandCenter™ kabiną ir gyva GPS telemetrija.
-                        </p>
+                        <p class="text-xs text-slate-300 leading-relaxed">Tiesioginis dvipusis OAuth2 ryšys: NMA laukų ribų sinchronizavimas, belaidis VRA Shapefile (.ZIP) siuntimas į CommandCenter™ kabiną ir gyva GPS telemetrija.</p>
                         ${deereState?.isConnected ? `
                             <div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder flex items-center justify-between text-xs">
                                 <span>Organizacija: <strong class="text-green-400">${orgName}</strong></span>
                                 <span>Laukai debesyje: <strong class="text-amber-400 font-mono">JurgisAgro: ${userFields.length} | Deere: ${deereFieldsCount}</strong></span>
-                            </div>
-                        ` : ''}
+                            </div>` : ''}
                     </div>
-
                     <div class="space-y-2 pt-2 border-t border-tractorBorder/60">
                         <div class="flex flex-wrap gap-2">
                             <button type="button" id="btn-hub-connect-deere" class="flex-1 h-10 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-1.5">
@@ -82,34 +79,51 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                             ${deereState?.isConnected ? `
                                 <button type="button" id="btn-hub-disconnect-deere" class="h-10 px-3.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5">
                                     <span>🔌</span> <span>Atjungti</span>
-                                </button>
-                            ` : ''}
+                                </button>` : ''}
                         </div>
                         ${isDeereConnected ? `
                             <button type="button" id="btn-hub-push-fields-deere" class="w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-2">
                                 <span>📡</span> <span>Sinchronizuoti JurgisAgro laukus į John Deere (${userFields.length} vnt.)</span>
-                            </button>
-                        ` : ''}
+                            </button>` : ''}
                     </div>
                 </div>
 
-                <!-- 2. CLAAS -->
-                <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-5 shadow-xl flex flex-col justify-between space-y-4">
+                <!-- 2. CLAAS CONNECT / TELEMATICS -->
+                <div class="bg-tractorSurface border-2 ${isClaasConnected ? 'border-lime-500' : 'border-tractorBorder'} rounded-2xl p-5 shadow-xl flex flex-col justify-between space-y-4">
                     <div class="space-y-2">
                         <div class="flex items-start justify-between gap-2">
                             <div class="flex items-center gap-3">
-                                <div class="w-12 h-12 rounded-2xl bg-lime-500/20 border border-lime-500/50 flex items-center justify-center text-2xl shrink-0">🟢</div>
+                                <div class="w-12 h-12 rounded-2xl bg-lime-500/20 border border-lime-500/60 flex items-center justify-center text-2xl shrink-0">🟢</div>
                                 <div>
                                     <h3 class="font-oswald text-lg font-bold uppercase" style="color: var(--text-main);">2. CLAAS Connect / Telematics™</h3>
-                                    <span class="text-xs text-slate-400 block">Arion, Axion, Xerion traktoriai • Lexion, Trion kombainai</span>
+                                    <span class="text-xs text-slate-400 block">Arion, Axion, Xerion traktoriai • Lexion, Trion kombainai (CEMIS™ 1200)</span>
                                 </div>
                             </div>
-                            <span class="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-lime-500/15 text-lime-400 border border-lime-500/40">🔜 Paruošta integracijai</span>
+                            <span class="px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${isClaasConnected ? 'bg-lime-500/20 text-lime-400 border border-lime-500/40' : 'bg-amber-500/20 text-amber-400 border border-amber-500/40'}">
+                                ${isClaasConnected ? `🟢 Sujungta (${claasOrgId})` : '🟡 Neprijungta'}
+                            </span>
                         </div>
-                        <p class="text-xs text-slate-300 leading-relaxed">CLAAS CEMIS™ 1200 terminalų integracija: ISOXML ir Shapefile VRA žemėlapių perdavimas bei telemetrija.</p>
+                        <p class="text-xs text-slate-300 leading-relaxed">CLAAS CEMIS™ 1200 ir CEBIS terminalų sąsaja: NMA laukų ribų perdavimas, ISOXML ir Shapefile (.ZIP) VRA tręšimo/kalkinimo užduotys bei gyva telemetrija.</p>
+                        ${isClaasConnected ? `
+                            <div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder flex items-center justify-between text-xs">
+                                <span>Organizacija: <strong class="text-lime-400">${claasOrgName}</strong></span>
+                                <span>Laukai debesyje: <strong class="text-amber-400 font-mono">JurgisAgro: ${userFields.length} | CLAAS: ${claasFieldsCount}</strong></span>
+                            </div>` : ''}
                     </div>
-                    <div class="pt-2 border-t border-tractorBorder/60">
-                        <button type="button" data-coming-brand="CLAAS Connect / Telematics" class="btn-coming-brand-info w-full h-10 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-extrabold uppercase tracking-wider transition cursor-pointer" style="color: var(--text-main);">🟢 Aktyvuoti CLAAS API Ryšį</button>
+                    <div class="space-y-2 pt-2 border-t border-tractorBorder/60">
+                        <div class="flex flex-wrap gap-2">
+                            <button type="button" id="btn-hub-connect-claas" class="flex-1 h-10 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-1.5">
+                                <span>🟢</span> <span>${isClaasConnected ? 'Atnaujinti CLAAS Connect' : 'Prijungti CLAAS Connect'}</span>
+                            </button>
+                            ${isClaasConnected ? `
+                                <button type="button" id="btn-hub-disconnect-claas" class="h-10 px-3.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5">
+                                    <span>🔌</span> <span>Atjungti</span>
+                                </button>` : ''}
+                        </div>
+                        ${isClaasConnected ? `
+                            <button type="button" id="btn-hub-push-fields-claas" class="w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-2">
+                                <span>📡</span> <span>Sinchronizuoti JurgisAgro laukus į CLAAS Connect (${userFields.length} vnt.)</span>
+                            </button>` : ''}
                     </div>
                 </div>
 
@@ -154,7 +168,7 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                 </div>
             </div>
 
-            <!-- 🚜 5. JURGISAGRO UNIVERSALUS GPS TREKERIS (BELARUS / MTZ / ZETOR / TELTONIKA FMC920) -->
+            <!-- 5. JURGISAGRO UNIVERSALUS GPS TREKERIS -->
             <div class="bg-tractorSurface border-2 border-green-500 rounded-2xl p-5 shadow-xl space-y-4">
                 <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-tractorBorder/60 pb-4">
                     <div class="flex items-start sm:items-center gap-3.5">
@@ -162,33 +176,23 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                         <div>
                             <div class="flex items-center gap-2 flex-wrap">
                                 <h3 class="font-oswald text-lg font-bold uppercase" style="color: var(--text-main);">5. JurgisAgro Universalus GPS & Telemetrija (Belarus • MTZ • Zetor • Teltonika 4G)</h3>
-                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-green-500/20 text-green-400 border border-green-500/40">
-                                    🟢 Veikia su Teltonika FMC920 ir Telefonu
-                                </span>
+                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-green-500/20 text-green-400 border border-green-500/40">🟢 Veikia su Teltonika FMC920 ir Telefonu</span>
                             </div>
-                            <p class="text-xs text-slate-300 mt-1">
-                                Prijunkite lietuvišką <strong>Teltonika FMC920</strong> 4G GPS trekerį (arba išmanųjį telefoną kabinoje) prie bet kurio <strong>Belarus (MTZ)</strong> ar kito traktoriaus – matysite gyvą vietą žemėlapyje, greitį, akumuliatoriaus įtampą (V) ir tikras moto-valandas!
-                            </p>
+                            <p class="text-xs text-slate-300 mt-1">Prijunkite lietuvišką <strong>Teltonika FMC920</strong> 4G GPS trekerį (arba išmanųjį telefoną kabinoje) prie bet kurio <strong>Belarus (MTZ)</strong> ar kito traktoriaus – matysite gyvą vietą žemėlapyje, greitį, akumuliatoriaus įtampą (V) ir tikras moto-valandas!</p>
                         </div>
                     </div>
-
                     <button type="button" id="btn-open-jurgis-gps-modal" style="background-color: #2E7D32; color: #FFFFFF;" class="h-11 px-5 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer transition shrink-0 flex items-center gap-2">
                         <span>➕</span> <span>Pridėti Traktorių (GPS Trekerį)</span>
                     </button>
                 </div>
-
-                <!-- PRIJUNGTŲ JURGISAGRO GPS TRAKTORIŲ SĄRAŠAS -->
-                <div class="space-y-2">
-                    ${jurgisListHtml}
-                </div>
-
+                <div class="space-y-2">${jurgisListHtml}</div>
                 <div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
                     <span>🔗 <strong>Serverio Webhook adresas (Teltonika / Flespi / Traccar):</strong></span>
                     <code class="font-mono text-green-400 bg-tractorSurface px-2.5 py-1 rounded border border-tractorBorder select-all">https://us-central1-neighborpm-b9968.cloudfunctions.net/jurgisGpsWebhook</code>
                 </div>
             </div>
 
-            <!-- MODALAS: PRIDĖTI JURGISAGRO GPS TRAKTORIŲ (BELARUS / MTZ) -->
+            <!-- MODALAS: PRIDĖTI JURGISAGRO GPS TRAKTORIŲ -->
             <div id="modal-add-jurgis-gps" class="fixed inset-0 bg-black/80 z-[10005] hidden flex items-center justify-center p-4 backdrop-blur-sm">
                 <div class="bg-tractorSurface border-2 border-tractorPrimary rounded-3xl p-6 max-w-md w-full space-y-4 shadow-2xl text-xs">
                     <div class="flex items-center justify-between border-b border-tractorBorder pb-3">
@@ -198,7 +202,6 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                         </div>
                         <button type="button" id="btn-close-jurgis-gps-modal" class="text-slate-400 hover:text-white text-2xl font-bold cursor-pointer">&times;</button>
                     </div>
-
                     <form id="form-add-jurgis-gps" class="space-y-3">
                         <div class="space-y-1">
                             <label class="font-bold uppercase text-slate-300 block">Traktoriaus pavadinimas ūkyje *</label>
@@ -219,9 +222,7 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                             <input id="jgps-imei" type="text" required value="352093089451208" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
                             <span class="text-[10px] text-slate-400 block">15 skaitmenų IMEI kodas, užrašytas ant Teltonika FMC920 korpuso.</span>
                         </div>
-                        <button type="submit" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition">
-                            💾 Išsaugoti ir Aktyvuoti Traktorių
-                        </button>
+                        <button type="submit" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition">💾 Išsaugoti ir Aktyvuoti Traktorių</button>
                     </form>
                 </div>
             </div>
@@ -274,6 +275,69 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
             const data = await res.json();
             if (data.success) {
                 showBottomToast(`✅ Sukurta/atkurta laukų John Deere: ${data.createdCount} (Dublikatų: ${data.skippedCount})`);
+                if (typeof onRefreshCallback === 'function') onRefreshCallback();
+            }
+        } catch (err) {
+            showBottomToast("Klaida: " + err.message, "error");
+        }
+    });
+
+    const connectClaasBtn = document.getElementById('btn-hub-connect-claas');
+    if (connectClaasBtn) {
+        connectClaasBtn.onclick = async () => {
+            if (!currentUser) return;
+            connectClaasBtn.textContent = "⏳ Jungiamasi prie CLAAS Connect...";
+            try {
+                const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/connectClaasAccount", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ userId: currentUser.uid, origin: window.location.origin })
+                });
+                const data = await res.json();
+                if (data?.requiresRedirect && data.url) {
+                    window.location.href = data.url;
+                    return;
+                }
+                if (data?.success) {
+                    showBottomToast("🟢 CLAAS Connect (CEMIS 1200) sėkmingai prijungtas!");
+                    if (typeof onRefreshCallback === 'function') onRefreshCallback();
+                } else {
+                    showBottomToast("Klaida: " + (data?.error || "Nepavyko"), "error");
+                }
+            } catch (err) {
+                showBottomToast("Klaida: " + err.message, "error");
+            }
+        };
+    }
+
+    document.getElementById('btn-hub-disconnect-claas')?.addEventListener('click', () => {
+        if (!currentUser) return;
+        showDialog("Atjungti CLAAS Connect paskyrą?", "Ar tikrai norite atjungti savo CLAAS Connect paskyrą?", "🔌", async () => {
+            const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/disconnectClaasAccount", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ userId: currentUser.uid })
+            });
+            const data = await res.json();
+            if (data.success) {
+                showBottomToast("🔌 CLAAS Connect paskyra atjungta!");
+                if (typeof onRefreshCallback === 'function') onRefreshCallback();
+            }
+        }, true);
+    });
+
+    document.getElementById('btn-hub-push-fields-claas')?.addEventListener('click', async () => {
+        if (!currentUser) return;
+        showBottomToast(`Siunčiama ${userFields.length} laukų į CLAAS Connect (CEMIS 1200)... 📡`, "info");
+        try {
+            const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/syncFieldsToClaas", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ userId: currentUser.uid, fields: userFields })
+            });
+            const data = await res.json();
+            if (data.success) {
+                showBottomToast(`🟢 CLAAS Connect laukai sinchronizuoti: +${data.createdCount} (Dublikatų: ${data.skippedCount})`);
                 if (typeof onRefreshCallback === 'function') onRefreshCallback();
             }
         } catch (err) {
@@ -341,12 +405,10 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
                 if (typeof onRefreshCallback === 'function') onRefreshCallback();
                 return;
             }
-
             if (!navigator.geolocation) {
                 showBottomToast("Jūsų naršyklė nepalaiko GPS.", "error");
                 return;
             }
-
             activeBeaconImei = imei;
             showBottomToast(`📡 Telefonas tapo „${imei}“ GPS trekeriu! Siunčiamos gyvos koordinatės...`);
 
@@ -368,7 +430,6 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
                     if (typeof onRefreshCallback === 'function') onRefreshCallback();
                 });
             };
-
             sendPing();
             if (phoneBeaconInterval) clearInterval(phoneBeaconInterval);
             phoneBeaconInterval = setInterval(sendPing, 6000);

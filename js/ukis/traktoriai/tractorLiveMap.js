@@ -15,6 +15,7 @@ let localFieldsRef = [];
 
 const TEST_DEERE_UNIT = {
     id: "jd_8r_370",
+    isJurgisGps: false,
     name: "John Deere 8R 370",
     brandBadge: "🦌 JDLink™ Cloud",
     terminalName: "CommandCenter™ 4600",
@@ -33,6 +34,7 @@ const TEST_DEERE_UNIT = {
     defLevelPct: 84,
     batteryVolts: 14.1,
     engineHours: 412.6,
+    distanceKm: 0,
     currentVraRate: 3000,
     workedAreaHa: 4.85
 };
@@ -58,8 +60,79 @@ function getActiveFleetList(realMachines = []) {
     if (realMachines && realMachines.length > 0) {
         return realMachines.map(m => {
             const isComb = (m.category || '').toLowerCase().includes('combine') || (m.name || '').toLowerCase().includes('s7') || (m.name || '').toLowerCase().includes('kombain');
+
+            // 📡 JURGISAGRO UNIVERSALUS GPS (TELTONIKA FMC920 / BELARUS / MTZ / ZETOR)
+            if (m.isJurgisGps) {
+                const realSpeed = Number(m.speedKmh ?? 0);
+                const realRpm = Number(m.rpm ?? 0);
+                const realVolts = Number(m.batteryVolts ?? 12.6);
+                const realHours = m.engineHours ? parseFloat(m.engineHours) : 0;
+                const realDist = m.distanceKm ? parseFloat(m.distanceKm) : 0;
+                const isRunning = realRpm > 0 || realSpeed > 0.5 || realVolts >= 13.3;
+
+                return {
+                    id: m.id,
+                    imei: m.imei || '',
+                    isJurgisGps: true,
+                    name: m.name || 'Belarus MTZ',
+                    brandBadge: "📡 Teltonika 4G GPS",
+                    terminalName: "JurgisAgro GPS • Teltonika FMC920",
+                    icon: isComb ? '🌾' : '🚜',
+                    vin: m.vin || `IMEI: ${m.imei || '---'}`,
+                    model: m.model || 'Traktorius',
+                    gpsReceiver: "4G LTE GNSS (Teltonika FMC920)",
+                    isWorking: isRunning,
+                    status: isRunning ? 'Variklis dirba (GPS Gyvai)' : 'Stovi (Degimas OFF)',
+                    speedKmh: realSpeed,
+                    rpm: realRpm,
+                    batteryVolts: realVolts,
+                    engineHours: realHours,
+                    distanceKm: realDist,
+                    currentVraRate: 0,
+                    workedAreaHa: 0,
+                    realLocation: m.location || null
+                };
+            }
+
+            // 🟢 CLAAS CONNECT / TELEMATICS (CEMIS 1200 / AXION / LEXION)
+            const isClaas = m.brand === 'claas' || m.isClaas || (m.make || '').toUpperCase().includes('CLAAS');
+            if (isClaas) {
+                return {
+                    id: m.id,
+                    brand: 'claas',
+                    isClaas: true,
+                    isJurgisGps: false,
+                    name: m.name || `CLAAS ${m.model || ''}`,
+                    brandBadge: "🟢 CLAAS Connect™",
+                    terminalName: m.terminalName || (isComb ? "CLAAS CEMIS™ 1200 • CEMOS" : "CLAAS CEMIS™ 1200 • CEBIS"),
+                    icon: isComb ? '🌾' : '🚜',
+                    vin: m.vin || "CLAAS-TELEMATICS",
+                    model: m.model || `${m.make || 'CLAAS'}`,
+                    gpsReceiver: m.gpsReceiver || "CLAAS SATCOR™ 15 RTK (±2.5 cm)",
+                    transmissionLabel: m.transmissionLabel || (isComb ? "TERRA TRAC™" : "CMATIC™ Bepakopė"),
+                    engineLabel: m.engineLabel || (isComb ? "Mercedes-Benz OM473" : "FPT Cursor 9 (295 AG)"),
+                    isWorking: true,
+                    speedKmh: Number(m.speedKmh ?? (isComb ? 6.8 : 10.4)),
+                    rpm: Number(m.rpm ?? (isComb ? 1900 : 1650)),
+                    engineLoadPct: Number(m.engineLoadPct ?? (isComb ? 82 : 72)),
+                    fuelLevelPct: Number(m.fuelLevelPct ?? 84),
+                    fuelTankCapL: Number(m.fuelTankCapL ?? (isComb ? 1150 : 455)),
+                    fuelRateLh: Number(m.fuelRateLh ?? (isComb ? 54.0 : 29.5)),
+                    coolantTempC: Number(m.coolantTempC ?? 87),
+                    defLevelPct: Number(m.defLevelPct ?? 88),
+                    batteryVolts: Number(m.batteryVolts ?? (isComb ? 27.8 : 14.2)),
+                    engineHours: m.engineHours ? parseFloat(m.engineHours) : 684.5,
+                    distanceKm: 0,
+                    currentVraRate: isComb ? 0 : 250,
+                    workedAreaHa: 6.40,
+                    realLocation: m.location || null
+                };
+            }
+
+            // 🦌 JOHN DEERE / OEM TELEMETRIJA
             return {
                 id: m.id,
+                isJurgisGps: false,
                 name: m.name || `${m.make || 'John Deere'} ${m.model || ''}`,
                 brandBadge: "🦌 JDLink™ Online",
                 terminalName: isComb ? "CommandCenter™ G5Plus" : "CommandCenter™ 4600",
@@ -78,6 +151,7 @@ function getActiveFleetList(realMachines = []) {
                 defLevelPct: 85,
                 batteryVolts: 14.1,
                 engineHours: m.engineHours ? parseFloat(m.engineHours) : 412.6,
+                distanceKm: 0,
                 currentVraRate: isComb ? 0 : 3000,
                 workedAreaHa: 5.20,
                 realLocation: m.location || null
@@ -88,6 +162,202 @@ function getActiveFleetList(realMachines = []) {
     return [];
 }
 
+function getVoltageStatusMeta(volts) {
+    const v = Number(volts || 0);
+    if (v >= 13.2) return { text: '⚡ Generatorius krauna', cls: 'text-green-400' };
+    if (v >= 12.2) return { text: '🔋 Akumuliatorius OK', cls: 'text-amber-400' };
+    if (v > 0) return { text: '⚠️ Žema įtampa!', cls: 'text-red-400' };
+    return { text: 'Nėra duomenų', cls: 'text-slate-400' };
+}
+
+function formatGpsTimestamp(ts) {
+    if (!ts) return 'Laukiama signalo';
+    try {
+        const d = new Date(ts);
+        if (isNaN(d.getTime())) return 'Gyvas signalas';
+        return d.toLocaleString('lt-LT', {
+            timeZone: 'Europe/Vilnius',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit'
+        });
+    } catch (e) {
+        return 'Gyvas signalas';
+    }
+}
+
+function renderRightCockpitPanelHtml(unit) {
+    // 📡 1. TIKRAS TELTONIKA FMC920 / JURGISAGRO GPS PULTAS (BE FAKE ADBLUE IR 580L BAKO!)
+    if (unit.isJurgisGps) {
+        const vMeta = getVoltageStatusMeta(unit.batteryVolts);
+        const loc = unit.realLocation;
+        const trailCount = loc?.trail?.length || (loc ? 1 : 0);
+        const lastTimeStr = formatGpsTimestamp(loc?.timestamp);
+        const isOn = !!unit.isWorking;
+
+        return `
+            <div class="border-b border-tractorBorder/70 pb-2.5 flex items-center justify-between gap-2">
+                <div>
+                    <span id="hud-terminal-brand" class="text-[10px] font-black uppercase tracking-widest text-green-500 block">JurgisAgro GPS • Teltonika FMC920</span>
+                    <h4 class="font-oswald text-base font-bold uppercase" style="color: var(--text-main);">Gyva GPS Telemetrija</h4>
+                </div>
+                <span id="hud-work-status" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${isOn ? 'bg-green-500/20 text-green-400 border border-green-500/40' : 'bg-slate-700/60 text-slate-300 border border-slate-600'}">
+                    ${isOn ? '🟢 VARIKLIS DIRBA' : '⚪ STOVI (OFF)'}
+                </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+                <div class="bg-tractorSurface border border-tractorBorder rounded-xl p-3.5 text-center">
+                    <span class="text-[10px] text-slate-400 uppercase font-bold block">Važiavimo Greitis</span>
+                    <div class="font-oswald text-3xl font-black text-green-400 mt-1" id="hud-speed">${unit.speedKmh.toFixed(1)} <span class="text-xs font-sans font-bold text-slate-400">km/h</span></div>
+                    <span class="text-[10px] text-slate-400 block mt-0.5">4G LTE GNSS</span>
+                </div>
+                <div class="bg-tractorSurface border border-tractorBorder rounded-xl p-3.5 text-center">
+                    <span class="text-[10px] text-slate-400 uppercase font-bold block">Akumuliatorius</span>
+                    <div class="font-oswald text-3xl font-black ${vMeta.cls} mt-1" id="hud-voltage">${unit.batteryVolts.toFixed(1)} <span class="text-xs font-sans font-bold text-slate-400">V</span></div>
+                    <span class="text-[10px] ${vMeta.cls} block mt-0.5 font-bold">${vMeta.text}</span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5 text-xs">
+                <div class="bg-tractorSurface p-3 rounded-xl border border-tractorBorder">
+                    <span class="text-[10px] text-slate-400 uppercase font-bold block">Degimo Būsena</span>
+                    <strong class="font-bold text-sm block mt-0.5 ${isOn ? 'text-green-400' : 'text-slate-300'}">${isOn ? '🟢 ĮJUNGTAS (ON)' : '⚪ IŠJUNGTAS (OFF)'}</strong>
+                </div>
+                <div class="bg-tractorSurface p-3 rounded-xl border border-tractorBorder">
+                    <span class="text-[10px] text-slate-400 uppercase font-bold block">Moto-valandos</span>
+                    <strong id="hud-eng-hours" class="font-mono font-bold text-sm block mt-0.5" style="color: var(--text-main);">${Number(unit.engineHours).toFixed(1)} h</strong>
+                </div>
+                <div class="bg-tractorSurface p-3 rounded-xl border border-tractorBorder">
+                    <span class="text-[10px] text-slate-400 uppercase font-bold block">Nuvažiuota (GPS)</span>
+                    <strong class="font-mono font-bold text-sm text-sky-400 block mt-0.5">${Number(unit.distanceKm || 0).toFixed(1)} km</strong>
+                </div>
+                <div class="bg-tractorSurface p-3 rounded-xl border border-tractorBorder">
+                    <span class="text-[10px] text-slate-400 uppercase font-bold block">Maršruto taškai</span>
+                    <strong class="font-mono font-bold text-sm text-amber-400 block mt-0.5">${trailCount} tašk. (90 d. archyvas)</strong>
+                </div>
+            </div>
+
+            <div class="bg-tractorSurface border border-tractorBorder rounded-xl p-3 text-xs space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-slate-400">🕒 Paskutinis GPS paketas:</span>
+                    <strong class="font-mono text-green-400">${lastTimeStr}</strong>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-slate-400">🆔 Trekerio IMEI:</span>
+                    <strong class="font-mono" style="color: var(--text-main);">${unit.imei || unit.vin}</strong>
+                </div>
+                <div class="flex items-center justify-between">
+                    <span class="text-slate-400">🚜 Technikos modelis:</span>
+                    <strong style="color: var(--text-main);">${unit.model}</strong>
+                </div>
+            </div>
+
+            <div class="p-3 rounded-xl bg-green-500/10 border border-green-500/30 flex items-center justify-between text-xs">
+                <span class="font-bold text-green-400 flex items-center gap-1.5">
+                    <span>📡</span> <span>Teltonika 4G Ryšys:</span>
+                </span>
+                <span class="font-mono font-bold text-green-300">${loc ? 'Aktyvus (Tikras GPS)' : 'Laukiama 1-o signalo'}</span>
+            </div>
+        `;
+    }
+
+    // 🦌 2. JOHN DEERE / OEM COMMANDCENTER PULTAS
+    const liters = Math.round(((unit.fuelLevelPct || 80) / 100) * (unit.fuelTankCapL || 725));
+    return `
+        <div class="border-b border-tractorBorder/70 pb-2.5 flex items-center justify-between">
+            <div>
+                <span id="hud-terminal-brand" class="text-[10px] font-black uppercase tracking-widest text-green-500 block">${unit.terminalName || 'CommandCenter™ 4600'}</span>
+                <h4 class="font-oswald text-base font-bold uppercase" style="color: var(--text-main);">Kabinos Telemetrija Gyvai</h4>
+            </div>
+            <span id="hud-work-status" class="px-2.5 py-1 rounded-lg bg-green-500/20 text-green-400 border border-green-500/40 text-[11px] font-extrabold">
+                🟢 DIRBA LAUKE
+            </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+            <div class="bg-tractorSurface border border-tractorBorder rounded-xl p-3 text-center">
+                <span class="text-[10px] text-slate-400 uppercase font-bold block">Važiavimo Greitis</span>
+                <div class="font-oswald text-3xl font-black text-green-400 mt-0.5" id="hud-speed">${unit.speedKmh.toFixed(1)} <span class="text-xs font-sans font-bold text-slate-400">km/h</span></div>
+                <span class="text-[10px] text-slate-400 block mt-0.5">${unit.transmissionLabel || 'AutoPowr™ IVT'} ir ${unit.engineLabel || 'PowerTech™ 9.0L'}</span>
+            </div>
+            <div class="bg-tractorSurface border border-tractorBorder rounded-xl p-3 text-center">
+                <span class="text-[10px] text-slate-400 uppercase font-bold block">Variklio Sūkiai</span>
+                <div class="font-oswald text-3xl font-black text-amber-400 mt-0.5" id="hud-rpm">${unit.rpm} <span class="text-xs font-sans font-bold text-slate-400">RPM</span></div>
+                <span class="text-[10px] text-slate-400 block mt-0.5">${unit.transmissionLabel || 'AutoPowr™ IVT'} ir ${unit.engineLabel || 'PowerTech™ 9.0L'}</span>
+            </div>
+        </div>
+
+        <div class="space-y-2.5 bg-tractorSurface border border-tractorBorder rounded-xl p-3 text-xs">
+            <div>
+                <div class="flex justify-between font-bold mb-1">
+                    <span class="text-slate-300">⛽ Kuro bakas (Dyzelinas)</span>
+                    <span id="hud-fuel-pct" class="text-green-400 font-mono">${unit.fuelLevelPct}% (${liters} L)</span>
+                </div>
+                <div class="w-full h-2.5 bg-zinc-800 rounded-full overflow-hidden">
+                    <div id="bar-fuel-pct" class="h-full bg-green-500 rounded-full transition-all duration-300" style="width: ${unit.fuelLevelPct}%;"></div>
+                </div>
+            </div>
+
+            <div>
+                <div class="flex justify-between font-bold mb-1">
+                    <span class="text-slate-300">🔥 Variklio apkrova</span>
+                    <span id="hud-load-pct" class="text-amber-400 font-mono">${unit.engineLoadPct}%</span>
+                </div>
+                <div class="w-full h-2.5 bg-zinc-800 rounded-full overflow-hidden">
+                    <div id="bar-load-pct" class="h-full bg-amber-500 rounded-full transition-all duration-300" style="width: ${unit.engineLoadPct}%;"></div>
+                </div>
+            </div>
+
+            <div>
+                <div class="flex justify-between font-bold mb-1">
+                    <span class="text-slate-300">💧 AdBlue® (DEF) lygis</span>
+                    <span id="hud-def-pct" class="text-sky-400 font-mono">${unit.defLevelPct}%</span>
+                </div>
+                <div class="w-full h-2 bg-zinc-800 rounded-full overflow-hidden">
+                    <div id="bar-def-pct" class="h-full bg-sky-500 rounded-full transition-all duration-300" style="width: ${unit.defLevelPct}%;"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-xs">
+            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
+                <span class="text-[10px] text-slate-400 uppercase font-bold block">Kuro Sąnaudos</span>
+                <strong id="hud-fuel-rate" class="font-mono font-bold text-sm" style="color: var(--text-main);">${unit.fuelRateLh} l/val.</strong>
+            </div>
+            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
+                <span class="text-[10px] text-slate-400 uppercase font-bold block">Aušinimo Temp.</span>
+                <strong id="hud-coolant" class="font-mono font-bold text-sm text-green-400">${unit.coolantTempC} °C</strong>
+            </div>
+            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
+                <span class="text-[10px] text-slate-400 uppercase font-bold block">VRA Norma (ISOBUS)</span>
+                <strong id="hud-vra-rate" class="font-mono font-bold text-sm text-amber-400">${unit.currentVraRate} kg/ha</strong>
+            </div>
+            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
+                <span class="text-[10px] text-slate-400 uppercase font-bold block">Nudirbta Lauke</span>
+                <strong id="hud-worked-ha" class="font-mono font-bold text-sm text-green-400">${unit.workedAreaHa.toFixed(2)} ha</strong>
+            </div>
+            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
+                <span class="text-[10px] text-slate-400 uppercase font-bold block">Moto-valandos</span>
+                <strong id="hud-eng-hours" class="font-mono font-bold text-sm" style="color: var(--text-main);">${Number(unit.engineHours).toFixed(1)} h</strong>
+            </div>
+            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
+                <span class="text-[10px] text-slate-400 uppercase font-bold block">Akumuliatorius</span>
+                <strong id="hud-voltage" class="font-mono font-bold text-sm text-green-400">${unit.batteryVolts} V</strong>
+            </div>
+        </div>
+
+        <div class="p-2.5 rounded-xl bg-green-500/10 border border-green-500/30 flex items-center justify-between text-xs">
+            <span class="font-bold text-green-400 flex items-center gap-1.5">
+                <span>🛡️</span> <span>CAN-BUS DTC Diagnostika:</span>
+            </span>
+            <span class="font-mono font-bold text-green-300">0 klaidų (OK)</span>
+        </div>
+    `;
+}
+
 export function renderTractorFleetCardsSection(realMachines = [], userFields = []) {
     const fleet = getActiveFleetList(realMachines);
     if (fleet.length === 0) {
@@ -96,7 +366,7 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
                 <span class="text-4xl block">🦌</span>
                 <h3 class="font-oswald text-xl font-bold uppercase" style="color: var(--text-main);">Technikos Parkas Tuščias (Neprijungta)</h3>
                 <p class="text-xs text-slate-400 max-w-md mx-auto">
-                    Prijunkite savo John Deere Operations Center paskyrą skirtuke <strong>„3. Cloud Integracijos“</strong>, kad čia atsirastų jūsų traktoriai ir kombainai.
+                    Prijunkite savo John Deere Operations Center paskyrą arba JurgisAgro GPS trekerį skirtuke <strong>„3. Cloud Integracijos“</strong>.
                 </p>
             </div>
         `;
@@ -105,6 +375,78 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
 
     const cardsHtml = fleet.map((unit, idx) => {
         const assignedField = userFields[idx % Math.max(1, userFields.length)]?.name || primaryFieldName;
+
+        // 📡 TELTONIKA / JURGISAGRO GPS KORTELĖ
+        if (unit.isJurgisGps) {
+            const vMeta = getVoltageStatusMeta(unit.batteryVolts);
+            const locText = unit.realLocation
+                ? `${unit.realLocation.lat.toFixed(5)}, ${unit.realLocation.lng.toFixed(5)}`
+                : 'Laukiama 1-o GPS signalo';
+
+            return `
+                <div class="bg-tractorSurface border-2 border-tractorBorder hover:border-tractorPrimary rounded-2xl p-5 shadow-xl flex flex-col justify-between space-y-4 transition group">
+                    <div class="space-y-3">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="flex items-center gap-3">
+                                <span class="text-2xl bg-tractorBg p-2.5 rounded-xl border border-tractorBorder block">${unit.icon}</span>
+                                <div>
+                                    <h3 class="font-oswald text-lg font-bold tracking-wide group-hover:text-green-400 transition uppercase" style="color: var(--text-main);">
+                                        ${unit.name}
+                                    </h3>
+                                    <span class="text-[11px] text-slate-400 font-mono block">${unit.model}</span>
+                                </div>
+                            </div>
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase shrink-0 ${unit.isWorking ? 'bg-green-950/50 text-green-400 border border-green-800/70' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
+                                ${unit.isWorking ? '🟢 Variklis dirba' : '⚪ Stovi (OFF)'}
+                            </span>
+                        </div>
+
+                        <div class="bg-tractorBg border border-tractorBorder rounded-xl px-3 py-2 text-xs space-y-1">
+                            <div class="flex items-center justify-between">
+                                <span class="text-slate-400">📍 GPS koordinatės:</span>
+                                <strong class="text-green-400 font-mono font-bold truncate max-w-[200px]">
+                                    ${locText}
+                                </strong>
+                            </div>
+                            <div class="flex items-center justify-between text-[11px]">
+                                <span class="text-slate-400">Ryšys / ID:</span>
+                                <span class="font-mono text-slate-300">${unit.brandBadge} • ${unit.vin}</span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 text-xs">
+                            <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
+                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Greitis (GPS)</span>
+                                <strong class="font-mono font-bold text-green-400">${unit.speedKmh.toFixed(1)} km/h</strong>
+                            </div>
+                            <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
+                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Akumuliatorius</span>
+                                <strong class="font-mono font-bold ${vMeta.cls}">${unit.batteryVolts.toFixed(1)} V</strong>
+                            </div>
+                            <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
+                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Moto-valandos</span>
+                                <strong class="font-mono font-bold" style="color: var(--text-main);">${unit.engineHours.toFixed(1)} h</strong>
+                            </div>
+                            <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
+                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Nuvažiuota</span>
+                                <strong class="font-mono font-bold text-sky-400">${Number(unit.distanceKm || 0).toFixed(1)} km</strong>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex gap-2 pt-1">
+                        <button type="button" data-open-cockpit="${unit.id}" data-field-idx="${idx % Math.max(1, userFields.length)}" class="btn-open-unit-cockpit flex-1 h-11 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg flex items-center justify-center gap-1.5 transition cursor-pointer">
+                            <span>📡</span> <span>GPS Žemėlapis ir Pultas →</span>
+                        </button>
+                        <button type="button" data-order-unit="${unit.name}" class="btn-quick-unit-order h-11 px-3.5 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer" style="color: var(--text-main);" title="Siųsti darbo užduotį šiai technikai">
+                            📋 Užduotis
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // 🦌 JOHN DEERE / OEM KORTELĖ
         const liters = Math.round((unit.fuelLevelPct / 100) * (unit.fuelTankCapL || 725));
 
         return `
@@ -191,7 +533,7 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
             ${cardsHtml}
         </div>
 
-        <!-- 🌟 TELEMETRIJOS PULTAS (KAIRĖJE DIDELIS ŽEMĖLAPIS 65%, DEŠINĖJE KOMPAKTIŠKAS 390px KABINOS MONITORIUS) -->
+        <!-- 🌟 TELEMETRIJOS PULTAS (KAIRĖJE DIDELIS ŽEMĖLAPIS 65%, DEŠINĖJE KOMPAKTIŠKAS 390px MONITORIUS) -->
         <div id="tractor-cockpit-bottom-sheet" class="fixed inset-0 bg-black/80 z-[9995] hidden flex flex-col justify-end items-center p-0 sm:p-4 backdrop-blur-md transition-all duration-300">
             <div class="bg-tractorSurface border-2 border-tractorPrimary rounded-t-3xl sm:rounded-3xl w-full max-w-6xl max-h-[94dvh] overflow-y-auto p-4 sm:p-5 space-y-4 shadow-2xl">
                 
@@ -201,15 +543,13 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
                         <div id="sheet-tractor-icon" class="w-11 h-11 rounded-xl bg-green-500/20 border border-green-500/40 flex items-center justify-center text-2xl">🚜</div>
                         <div>
                             <div class="flex items-center gap-2 flex-wrap">
-                                <h3 id="sheet-tractor-title" class="font-oswald text-xl font-bold uppercase tracking-wide" style="color: var(--text-main);">JOHN DEERE 8R 370</h3>
+                                <h3 id="sheet-tractor-title" class="font-oswald text-xl font-bold uppercase tracking-wide" style="color: var(--text-main);">TRAKTORIUS</h3>
                                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-green-500/20 text-green-400 border border-green-500/40 flex items-center gap-1.5">
                                     <span class="w-2 h-2 rounded-full bg-green-400 animate-ping"></span>
-                                    <span id="sheet-tractor-badge">JDLink™ GPS Online</span>
+                                    <span id="sheet-tractor-badge">GPS Online</span>
                                 </span>
                             </div>
-                            <p id="sheet-tractor-sub" class="text-xs text-slate-400 font-mono">
-                                VIN: 1RW8370PPRD094512 • StarFire™ 7000 RTK (Tikslumas ±2.5 cm)
-                            </p>
+                            <p id="sheet-tractor-sub" class="text-xs text-slate-400 font-mono">---</p>
                         </div>
                     </div>
 
@@ -230,7 +570,7 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
                     </div>
                 </div>
 
-                <!-- 2 BLOKAI: KAIRĖJE DIDELIS ŽEMĖLAPIS (1.75fr), DEŠINĖJE KOMPAKTIŠKAS 390px KABINOS MONITORIUS -->
+                <!-- 2 BLOKAI: KAIRĖJE DIDELIS ŽEMĖLAPIS (1.75fr), DEŠINĖJE KOMPAKTIŠKAS 390px MONITORIUS -->
                 <div class="cockpit-split-grid">
                     
                     <!-- 1 VAIZDELIS: DIDELIS PALYDOVINIS ŽEMĖLAPIS -->
@@ -239,109 +579,19 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
                             <div class="flex items-center gap-3">
                                 <span class="text-green-400 font-bold" id="hud-gps-coords">📍 55.28850, 23.97450</span>
                                 <span class="text-slate-400">|</span>
-                                <span class="text-amber-400 font-bold" id="hud-heading">🧭 Kryptis: 90°</span>
+                                <span class="text-amber-400 font-bold" id="hud-heading">🧭 Kryptis: 0°</span>
                             </div>
                             <div class="flex items-center gap-2">
                                 <span class="inline-block w-3 h-1 bg-green-400 rounded"></span>
-                                <span class="text-[11px] text-slate-300 font-sans">AutoTrac™ AB linija (Padargas: 24 m)</span>
+                                <span id="hud-map-legend" class="text-[11px] text-slate-300 font-sans">AutoTrac™ AB linija</span>
                             </div>
                         </div>
 
                         <div id="deere-live-map" style="width: 100%; flex: 1 1 auto; min-height: 520px; position: relative; z-index: 10; background: #0f1712;"></div>
                     </div>
 
-                    <!-- 2 VAIZDELIS: KOMPAKTIŠKAS KABINOS MONITORIUS (390px PLOČIO) -->
-                    <div class="bg-tractorBg border-2 border-tractorBorder rounded-2xl p-4 shadow-xl flex flex-col justify-between space-y-3">
-                        
-                        <div class="border-b border-tractorBorder/70 pb-2.5 flex items-center justify-between">
-                            <div>
-                                <span id="hud-terminal-brand" class="text-[10px] font-black uppercase tracking-widest text-green-500 block">CommandCenter™ 4600</span>
-                                <h4 class="font-oswald text-base font-bold uppercase" style="color: var(--text-main);">Kabinos Telemetrija Gyvai</h4>
-                            </div>
-                            <span id="hud-work-status" class="px-2.5 py-1 rounded-lg bg-green-500/20 text-green-400 border border-green-500/40 text-[11px] font-extrabold">
-                                🟢 DIRBA LAUKE
-                            </span>
-                        </div>
-
-                        <div class="grid grid-cols-2 gap-2.5">
-                            <div class="bg-tractorSurface border border-tractorBorder rounded-xl p-3 text-center">
-                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Važiavimo Greitis</span>
-                                <div class="font-oswald text-3xl font-black text-green-400 mt-0.5" id="hud-speed">9.4 <span class="text-xs font-sans font-bold text-slate-400">km/h</span></div>
-                                <span class="text-[10px] text-slate-400 block mt-0.5">AutoPowr™ IVT</span>
-                            </div>
-                            <div class="bg-tractorSurface border border-tractorBorder rounded-xl p-3 text-center">
-                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Variklio Sūkiai</span>
-                                <div class="font-oswald text-3xl font-black text-amber-400 mt-0.5" id="hud-rpm">1840 <span class="text-xs font-sans font-bold text-slate-400">RPM</span></div>
-                                <span class="text-[10px] text-slate-400 block mt-0.5">PowerTech™ 9.0L</span>
-                            </div>
-                        </div>
-
-                        <div class="space-y-2.5 bg-tractorSurface border border-tractorBorder rounded-xl p-3 text-xs">
-                            <div>
-                                <div class="flex justify-between font-bold mb-1">
-                                    <span class="text-slate-300">⛽ Kuro bakas (Dyzelinas)</span>
-                                    <span id="hud-fuel-pct" class="text-green-400 font-mono">78% (565 L)</span>
-                                </div>
-                                <div class="w-full h-2.5 bg-zinc-800 rounded-full overflow-hidden">
-                                    <div id="bar-fuel-pct" class="h-full bg-green-500 rounded-full transition-all duration-300" style="width: 78%;"></div>
-                                </div>
-                            </div>
-
-                            <div>
-                                <div class="flex justify-between font-bold mb-1">
-                                    <span class="text-slate-300">🔥 Variklio apkrova</span>
-                                    <span id="hud-load-pct" class="text-amber-400 font-mono">76%</span>
-                                </div>
-                                <div class="w-full h-2.5 bg-zinc-800 rounded-full overflow-hidden">
-                                    <div id="bar-load-pct" class="h-full bg-amber-500 rounded-full transition-all duration-300" style="width: 76%;"></div>
-                                </div>
-                            </div>
-
-                            <div>
-                                <div class="flex justify-between font-bold mb-1">
-                                    <span class="text-slate-300">💧 AdBlue® (DEF) lygis</span>
-                                    <span id="hud-def-pct" class="text-sky-400 font-mono">84%</span>
-                                </div>
-                                <div class="w-full h-2 bg-zinc-800 rounded-full overflow-hidden">
-                                    <div id="bar-def-pct" class="h-full bg-sky-500 rounded-full transition-all duration-300" style="width: 84%;"></div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="grid grid-cols-2 gap-2 text-xs">
-                            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
-                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Kuro Sąnaudos</span>
-                                <strong id="hud-fuel-rate" class="font-mono font-bold text-sm" style="color: var(--text-main);">36.4 l/val.</strong>
-                            </div>
-                            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
-                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Aušinimo Temp.</span>
-                                <strong id="hud-coolant" class="font-mono font-bold text-sm text-green-400">89 °C</strong>
-                            </div>
-                            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
-                                <span class="text-[10px] text-slate-400 uppercase font-bold block">VRA Norma (ISOBUS)</span>
-                                <strong id="hud-vra-rate" class="font-mono font-bold text-sm text-amber-400">3000 kg/ha</strong>
-                            </div>
-                            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
-                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Nudirbta Lauke</span>
-                                <strong id="hud-worked-ha" class="font-mono font-bold text-sm text-green-400">4.82 ha</strong>
-                            </div>
-                            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
-                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Moto-valandos</span>
-                                <strong id="hud-eng-hours" class="font-mono font-bold text-sm" style="color: var(--text-main);">412.6 h</strong>
-                            </div>
-                            <div class="bg-tractorSurface p-2.5 rounded-xl border border-tractorBorder">
-                                <span class="text-[10px] text-slate-400 uppercase font-bold block">Akumuliatorius</span>
-                                <strong id="hud-voltage" class="font-mono font-bold text-sm text-green-400">14.1 V</strong>
-                            </div>
-                        </div>
-
-                        <div class="p-2.5 rounded-xl bg-green-500/10 border border-green-500/30 flex items-center justify-between text-xs">
-                            <span class="font-bold text-green-400 flex items-center gap-1.5">
-                                <span>🛡️</span> <span>CAN-BUS DTC Diagnostika:</span>
-                            </span>
-                            <span class="font-mono font-bold text-green-300">0 klaidų (OK)</span>
-                        </div>
-                    </div>
+                    <!-- 2 VAIZDELIS: DINAMINIS KABINOS MONITORIUS (TELTONIKA GPS ARBA JOHN DEERE) -->
+                    <div id="cockpit-telemetry-panel" class="bg-tractorBg border-2 border-tractorBorder rounded-2xl p-4 shadow-xl flex flex-col justify-between space-y-3"></div>
 
                 </div>
             </div>
@@ -362,9 +612,9 @@ export function bindFleetCardsEvents(userFields = [], realMachines = []) {
 
             activeUnit = {
                 ...selected,
-                lat: 55.2885,
-                lng: 23.9745,
-                heading: 90,
+                lat: selected.realLocation?.lat || 55.2885,
+                lng: selected.realLocation?.lng || 23.9745,
+                heading: selected.realLocation?.heading || 0,
                 fieldName: localFieldsRef[fIdx]?.name || "Laukas"
             };
             activeFieldIndex = fIdx;
@@ -411,13 +661,21 @@ function openCockpitBottomSheet(unit, fieldIdx) {
     const subEl = document.getElementById('sheet-tractor-sub');
     const badgeEl = document.getElementById('sheet-tractor-badge');
     const iconEl = document.getElementById('sheet-tractor-icon');
-    const termEl = document.getElementById('hud-terminal-brand');
+    const legendEl = document.getElementById('hud-map-legend');
+    const rightPanelEl = document.getElementById('cockpit-telemetry-panel');
 
     if (titleEl) titleEl.textContent = unit.name;
-    if (subEl) subEl.textContent = `VIN: ${unit.vin} • ${unit.gpsReceiver}`;
+    if (subEl) subEl.textContent = `${unit.vin} • ${unit.gpsReceiver}`;
     if (badgeEl) badgeEl.textContent = unit.brandBadge;
     if (iconEl) iconEl.textContent = unit.icon || '🚜';
-    if (termEl) termEl.textContent = unit.terminalName || 'CommandCenter™ 4600';
+    if (legendEl) {
+        legendEl.textContent = unit.isJurgisGps
+            ? 'Gyvas GPS maršrutas (Teltonika 4G LTE)'
+            : 'AutoTrac™ AB linija (Padargas: 24 m)';
+    }
+    if (rightPanelEl) {
+        rightPanelEl.innerHTML = renderRightCockpitPanelHtml(unit);
+    }
 
     sheet.classList.remove('hidden');
 
@@ -458,7 +716,7 @@ function initSheetMap(fieldIdx) {
 
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
         maxZoom: 19,
-        attribution: '© Esri Satellite & John Deere JDLink'
+        attribution: activeUnit.isJurgisGps ? '© Esri Satellite & JurgisAgro GPS' : '© Esri Satellite & John Deere JDLink'
     }).addTo(tractorMap);
 
     fieldPolygonsLayer = L.layerGroup().addTo(tractorMap);
@@ -480,12 +738,15 @@ function initSheetMap(fieldIdx) {
         if (tractorMap) tractorMap.invalidateSize();
     }, 150);
 
+    // 1. JEI TURIME TIKRAS GPS KOORDINATES (Teltonika FMC920 arba tikras JDLink)
     if (activeUnit.realLocation && activeUnit.realLocation.lat && activeUnit.realLocation.lng) {
         const loc = activeUnit.realLocation;
         activeUnit.lat = loc.lat;
         activeUnit.lng = loc.lng;
         activeUnit.heading = loc.heading || 0;
-        activeUnit.status = "JDLink™ Tikras GPS";
+        if (!activeUnit.isJurgisGps) {
+            activeUnit.status = "JDLink™ Tikras GPS";
+        }
 
         if (fieldSel) fieldSel.classList.add('hidden');
 
@@ -499,7 +760,16 @@ function initSheetMap(fieldIdx) {
             tractorMap.setView([loc.lat, loc.lng], 16, { animate: true });
         }
         updateCockpitHud();
-    } else {
+    }
+    // 2. JEI TELTONIKA DAR NEATSIUNTĖ 1-OJO SIGNALO -> NESIMULIUOJAME FAKE VAŽIAVIMO
+    else if (activeUnit.isJurgisGps) {
+        if (fieldSel) fieldSel.classList.add('hidden');
+        if (tractorMarker) tractorMarker.setLatLng([activeUnit.lat, activeUnit.lng]);
+        if (tractorMap) tractorMap.setView([activeUnit.lat, activeUnit.lng], 13);
+        updateCockpitHud();
+    }
+    // 3. DEMO SIMULIACIJA TIK JOHN DEERE BE REALAUS GPS
+    else {
         if (fieldSel) fieldSel.classList.remove('hidden');
         setupFieldWaypoints(fieldIdx, true);
         startLiveSimulation();
@@ -687,8 +957,15 @@ function updateCockpitHud() {
 
     setTxt('hud-gps-coords', `📍 ${activeUnit.lat.toFixed(5)}, ${activeUnit.lng.toFixed(5)}`);
     setTxt('hud-heading', `🧭 Kryptis: ${activeUnit.heading}°`);
-    setTxt('hud-work-status', `🟢 ${activeUnit.status || 'Dirba lauke'}`);
     setTxt('hud-speed', `${activeUnit.speedKmh.toFixed(1)} <span class="text-xs font-sans font-bold text-slate-400">km/h</span>`);
+    setTxt('hud-eng-hours', `${Number(activeUnit.engineHours).toFixed(1)} h`);
+
+    if (activeUnit.isJurgisGps) {
+        setTxt('hud-voltage', `${activeUnit.batteryVolts.toFixed(1)} <span class="text-xs font-sans font-bold text-slate-400">V</span>`);
+        return;
+    }
+
+    setTxt('hud-work-status', `🟢 ${activeUnit.status || 'Dirba lauke'}`);
     setTxt('hud-rpm', `${activeUnit.rpm} <span class="text-xs font-sans font-bold text-slate-400">RPM</span>`);
 
     const liters = Math.round((activeUnit.fuelLevelPct / 100) * (activeUnit.fuelTankCapL || 725));
@@ -707,6 +984,5 @@ function updateCockpitHud() {
     setTxt('hud-coolant', `${activeUnit.coolantTempC} °C`);
     setTxt('hud-vra-rate', `${activeUnit.currentVraRate} kg/ha`);
     setTxt('hud-worked-ha', `${activeUnit.workedAreaHa.toFixed(2)} ha`);
-    setTxt('hud-eng-hours', `${Number(activeUnit.engineHours).toFixed(1)} h`);
     setTxt('hud-voltage', `${activeUnit.batteryVolts} V`);
 }

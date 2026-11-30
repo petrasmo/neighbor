@@ -1,13 +1,13 @@
 // js/traktoriai/tractorWorkOrders.js
-import { db } from '../core/firebase.js';
-import { showBottomToast, showDialog } from '../core/ui.js';
-import { loadCropsClassifier, getAllCrops } from '../core/cropsClassifier.js';
+import { db } from '../../core/firebase.js';
+import { showBottomToast, showDialog } from '../../core/ui.js';
+import { loadCropsClassifier, getAllCrops } from '../../core/cropsClassifier.js';
 import {
     generateFertilizerVraGrid,
     applyFertilizerRatesToCells,
     generateLimingVraGrid,
     buildBinaryShapefileFromCells
-} from '../ukis/vraGridEngine.js';
+} from '../vraGridEngine.js';
 
 let previewMap = null;
 let previewPolygonLayer = null;
@@ -59,8 +59,14 @@ export function refreshWorkOrdersTractorDropdown(realMachines = []) {
     let machineOptions = '';
     if (realMachines && realMachines.length > 0) {
         machineOptions = realMachines.map(m => {
-            const isComb = (m.category || '').toLowerCase().includes('combine') || (m.name || '').toLowerCase().includes('kombain') || (m.model || '').toUpperCase().includes('S7');
-            return `<option value="${m.name}|johndeere">${isComb ? '🌾' : '🚜'} ${m.name} (Belaidis JDLink™ Cloud)</option>`;
+            const isComb = (m.category || '').toLowerCase().includes('combine') || (m.name || '').toLowerCase().includes('kombain') || (m.model || '').toUpperCase().includes('S7') || (m.model || '').toUpperCase().includes('LEXION');
+            if (m.isJurgisGps) {
+                return `<option value="${m.name}|jurgis_gps">📡 ${m.name} (JurgisAgro 4G GPS)</option>`;
+            }
+            if (m.brand === 'claas' || m.isClaas || (m.make || '').toUpperCase().includes('CLAAS')) {
+                return `<option value="${m.name}|claas">🟢 ${m.name} (Belaidis CLAAS Connect™ / CEMIS 1200)</option>`;
+            }
+            return `<option value="${m.name}|johndeere">${isComb ? '🌾' : '🦌'} ${m.name} (Belaidis JDLink™ Cloud)</option>`;
         }).join('');
     } else {
         machineOptions = `<option value="John Deere 8R 370|johndeere">🦌 John Deere 8R 370 (Belaidis JDLink™ Cloud)</option>`;
@@ -844,6 +850,19 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
                             orgId: deereState.organization.id,
                             fileName: fileName,
                             zipBase64: zipBase64,
+                            fieldName: targetField.name,
+                            taskType: `${journalType}: ${productName}`,
+                            baseRate: baseRate
+                        })
+                    });
+                } else if (brandKey === 'claas' && deereState?.claas?.isConnected) {
+                    await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/sendVraFileToClaas", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            userId: currentUser.uid,
+                            tractorName: tractorName,
+                            fileName: fileName,
                             fieldName: targetField.name,
                             taskType: `${journalType}: ${productName}`,
                             baseRate: baseRate

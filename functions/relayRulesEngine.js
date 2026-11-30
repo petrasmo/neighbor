@@ -90,6 +90,17 @@ function checkSingleRuleCondition(rule, ctx) {
       const wantDark = p.mode === "dark";
       return { ok: wantDark ? !ctx.isDay : ctx.isDay, label: wantDark ? "Sutemus" : "Šviesu" };
     }
+    case "solar_snow_detect": {
+      const minRad = Number(p.minRadiationWm2 ?? 150);
+      const maxKw = Number(p.maxSolarKw ?? 0.15);
+      const curRad = Number(ctx.solarRadiationWm2 ?? 0);
+      const curKw = Number(ctx.userSolarPowerKw ?? 0);
+      const ok = curRad >= minRad && curKw <= maxKw;
+      return {
+        ok,
+        label: `Sniegas ant elektrinės (Saulė ${curRad} W/m², gamyba ${curKw} kW)`,
+      };
+    }
     case "precip": {
       const c = p.condition || "no_rain";
       let ok = true;
@@ -214,11 +225,11 @@ async function executeSmartRelaysAutopilot(db, admin) {
 
       const lat = Number(cfg.lat || 55.2885);
       const lng = Number(cfg.lng || 23.9745);
-      let airTemp = 10, rh = 70, rainMm = 0, snowCm = 0, isDay = hourInt >= 7 && hourInt <= 20;
+      let airTemp = 10, rh = 70, rainMm = 0, snowCm = 0, solarRadiationWm2 = 0, isDay = hourInt >= 7 && hourInt <= 20;
 
       try {
         const wRes = await axios.get(
-          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,is_day,rain,snowfall&timezone=Europe%2FVilnius`,
+          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,is_day,rain,snowfall,shortwave_radiation&timezone=Europe%2FVilnius`,
           { timeout: 6000 }
         );
         const cur = wRes.data?.current;
@@ -227,11 +238,37 @@ async function executeSmartRelaysAutopilot(db, admin) {
           rh = Number(cur.relative_humidity_2m ?? 70);
           rainMm = Number(cur.rain ?? 0);
           snowCm = Number(cur.snowfall ?? 0);
+          solarRadiationWm2 = Number(cur.shortwave_radiation ?? 0);
           isDay = Number(cur.is_day) === 1;
         }
       } catch (e) {}
 
-      const decision = evaluatePriorityRulesList(rulesList, { weekday1to7, hourInt, isDay, airTemp, rh, rainMm, snowCm, priceCt, todayHours });
+      // Nuskaitome vartotojo saulės elektrinės (Growatt / FoxESS) dabartinę gamybą (kW)
+      let userSolarPowerKw = 0;
+      try {
+        const solSnap = await db
+          .collection("user_smart_devices")
+          .where("userId", "==", userId)
+          .where("type", "==", "solar")
+          .get();
+        solSnap.forEach((sDoc) => {
+          userSolarPowerKw += Number(sDoc.data()?.telemetry?.currentPowerKw || 0);
+        });
+      } catch (e) {}
+
+      const decision = evaluatePriorityRulesList(rulesList, {
+        weekday1to7,
+        hourInt,
+        isDay,
+        airTemp,
+        rh,
+        rainMm,
+        snowCm,
+        solarRadiationWm2,
+        userSolarPowerKw: parseFloat(userSolarPowerKw.toFixed(2)),
+        priceCt,
+        todayHours,
+      });
       const targetTurn = decision.shouldBeOn ? "on" : "off";
 
       if (tel.fanOnOff !== targetTurn) {

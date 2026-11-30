@@ -35,7 +35,7 @@ import { autoRegisterFcmToken } from './core/notifications.js';
 import { renderFertilizerBarometer } from './skaiciuokles/fertilizerBarometer.js';
 import { initCropLeagueTab } from './bendruomene/cropLeague.js';
 import { initEventsTab } from './bendruomene/events.js';
-import { initTractorsTab } from './traktoriai/tractorsTab.js';
+import { initTractorsTab } from './ukis/traktoriai/tractorsTab.js';
 
 let currentUser = null;
 let userData = null;

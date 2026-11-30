@@ -4,11 +4,12 @@ import { showBottomToast, showDialog } from '../core/ui.js';
 let relayMiniMap = null;
 let autoOffCountdownInterval = null;
 let geoWatchId = null;
-let geoZoneState = {}; // Saugiklis: fiksuoja 'inside' arba 'outside', kad suveiktų tik kertant ribą
+let geoZoneState = {};
 let relayMarker = null;
 let relayCircle = null;
 let isRelayMapFullscreen = false;
 let showRadiusCircle = true;
+let lastAiSuggestedPlan = null;
 
 const RULE_CATALOG = {
     geofence_enter: {
@@ -20,6 +21,11 @@ const RULE_CATALOG = {
         title: "🚗 GPS Nutolus nuo relės (Išvykus už zonos > X m)",
         defaultRole: "turn_off",
         defaultParams: { radiusM: 30, action: "off" }
+    },
+    solar_snow_detect: {
+        title: "❄️☀️ Sniegas ant saulės elektrinės (Šviečia saulė ≥ W/m², bet gamyba ≤ kW)",
+        defaultRole: "turn_on",
+        defaultParams: { minRadiationWm2: 150, maxSolarKw: 0.15 }
     },
     price_limit: { title: "⚡ Nord Pool Kainos Riba", defaultRole: "turn_on", defaultParams: { op: "lt", maxCt: 10.0 } },
     cheapest_hours: { title: "🏆 Nord Pool N Pigiausių Valandų per Parą", defaultRole: "turn_on", defaultParams: { count: 4 } },
@@ -38,7 +44,6 @@ const RULE_CATALOG = {
 
 function normalizeRelayConfig(rawCfg = {}) {
     const list = Array.isArray(rawCfg.rulesList) ? JSON.parse(JSON.stringify(rawCfg.rulesList)) : [];
-    // Suderinamumas su senesniu 'geofence' pavadinimu
     list.forEach(r => { if (r.type === 'geofence') r.type = 'geofence_enter'; });
     return {
         autopilotEnabled: rawCfg.autopilotEnabled ?? false,
@@ -78,7 +83,7 @@ export function renderRelayControlTabHtml(dev, tel) {
                                 </span>
                             </div>
                             <span class="block text-[11px] text-slate-400 mt-0.5">
-                                ${tel.lastRuleDecision ? `🤖 Autopilotas: <strong class="text-amber-400">${tel.lastRuleDecision}</strong>` : 'Valdykite rankiniu būdu arba sudėkite taisykles pagal prioritetą žemiau'}
+                                ${tel.lastRuleDecision ? `🤖 Autopilotas: <strong class="text-amber-400">${tel.lastRuleDecision}</strong>` : 'Valdykite rankiniu būdu arba paprašykite AI Inžinieriaus sudėlioti taisykles žemiau'}
                             </span>
                         </div>
                     </div>
@@ -109,6 +114,67 @@ export function renderRelayControlTabHtml(dev, tel) {
                 </div>
             </div>
 
+            <!-- 🤖 1B. JURGISAGRO AI INŽINIERIUS – ELEKTRIKAS (BALSU 🎤 ARBA TEKSTU) -->
+            <div class="bg-tractorBg border-2 border-amber-500/50 rounded-2xl p-4 shadow-lg space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-tractorBorder/60 pb-2.5">
+                    <div class="flex items-center gap-2.5">
+                        <span class="text-2xl bg-amber-500/15 border border-amber-500/40 w-10 h-10 rounded-xl flex items-center justify-center">🤖</span>
+                        <div>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h4 class="font-oswald text-base sm:text-lg font-bold uppercase tracking-wide" style="color: var(--text-main);">
+                                    JurgisAgro AI Inžinierius ir Taisyklių Vedlys
+                                </h4>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-500/20 text-amber-400 border border-amber-500/40">
+                                    🎤 Balsu arba Tekstu
+                                </span>
+                            </div>
+                            <p class="text-[11px] text-slate-400">
+                                Papasakokite, ką norite automatizuoti – AI parinks tinkamą Shelly relę, paaiškins laidų pajungimą ir pats sudės taisykles!
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- GREITI ŪKIO SCENARIJAI 1 PASPAUDIMU -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-[10px] font-bold uppercase text-slate-400 mr-1">Pavyzdžiai:</span>
+                    <button type="button" data-ai-preset="Noriu, kad nutirptų sniegas nuo saulės elektrinės, kai sninga ir šalta, pigiausiomis Nord Pool valandomis" class="btn-ai-preset px-2.5 py-1 rounded-lg bg-tractorSurface hover:border-amber-500 border border-tractorBorder text-[11px] font-semibold cursor-pointer transition" style="color: var(--text-main);">
+                        ❄️ Sniego tirpinimas nuo elektrinės
+                    </button>
+                    <button type="button" data-ai-preset="Noriu atidarinėti kiemo ar angaro vartus telefonu ir automatiškai kai privažiuoja mano traktorius ar automobilis" class="btn-ai-preset px-2.5 py-1 rounded-lg bg-tractorSurface hover:border-amber-500 border border-tractorBorder text-[11px] font-semibold cursor-pointer transition" style="color: var(--text-main);">
+                        🚪 Vartai (privažiavus traktoriui)
+                    </button>
+                    <button type="button" data-ai-preset="Įjunk šildytuvą garaže, kai lauke žemiau 2 laipsnių, 4 pigiausiomis elektros valandomis, ir saugok nuo 2500W perkrovos" class="btn-ai-preset px-2.5 py-1 rounded-lg bg-tractorSurface hover:border-amber-500 border border-tractorBorder text-[11px] font-semibold cursor-pointer transition" style="color: var(--text-main);">
+                        🔥 Šildytuvas pigiausiomis val.
+                    </button>
+                    <button type="button" data-ai-preset="Įjunk kiemo apšvietimą sutemus iki 23 val. ir kai priartėju prie kiemo" class="btn-ai-preset px-2.5 py-1 rounded-lg bg-tractorSurface hover:border-amber-500 border border-tractorBorder text-[11px] font-semibold cursor-pointer transition" style="color: var(--text-main);">
+                        🌙 Kiemo šviesa sutemus
+                    </button>
+                    <button type="button" data-ai-preset="Laistymo siurblys 6 val. ryte ir 20 val. vakare po 45 min., bet tik kai nelyja" class="btn-ai-preset px-2.5 py-1 rounded-lg bg-tractorSurface hover:border-amber-500 border border-tractorBorder text-[11px] font-semibold cursor-pointer transition" style="color: var(--text-main);">
+                        💧 Laistymas kai nelyja
+                    </button>
+                </div>
+
+                <!-- ĮVEDIMO LAUKAS + MIKROFONAS + SIŲSTI -->
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <div class="relative flex-1">
+                        <input id="inp-relay-ai-prompt" type="text" placeholder="Pvz.: Noriu, kad nutirptų sniegas nuo elektrinės / Noriu atidaryti vartus privažiavus..."
+                            class="w-full h-11 bg-tractorSurface border border-tractorBorder focus:border-amber-500 rounded-xl pl-3.5 pr-10 text-xs font-medium outline-none" style="color: var(--text-main);">
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" id="btn-relay-ai-voice" class="h-11 px-3.5 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-xl font-bold text-xs cursor-pointer transition flex items-center gap-1.5" style="color: var(--text-main);" title="Pasakyti balsu lietuviškai">
+                            <span id="relay-voice-icon">🎤</span> <span id="relay-voice-text">Balsu</span>
+                        </button>
+                        <button type="button" id="btn-relay-ai-ask" class="h-11 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition flex items-center gap-1.5 whitespace-nowrap">
+                            <span>✨</span> <span>Klausti AI Inžinieriaus</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- AI INŽINIERIAUS ATSAKYMO BLOKAS -->
+                <div id="box-relay-ai-result" class="hidden bg-tractorSurface border border-amber-500/40 rounded-2xl p-4 space-y-3"></div>
+            </div>
+
             <!-- 2. TAISYKLIŲ KONSTRUKTORIUS (PO VIENĄ PAGAL PRIORITETĄ) -->
             <div class="bg-tractorBg border border-tractorBorder rounded-2xl p-4 shadow-md space-y-3.5">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-tractorBorder/60 pb-3">
@@ -116,7 +182,7 @@ export function renderRelayControlTabHtml(dev, tel) {
                         <h4 class="font-oswald text-base sm:text-lg font-bold uppercase flex items-center gap-2" style="color: var(--text-main);">
                             <span>📋</span> Valdymo Taisyklės ir Prioritetų Eilė
                         </h4>
-                        <p class="text-[11px] text-slate-400">Pridėkite po vieną taisyklę iš sąrašo (pvz., <strong>GPS Priartėjus</strong> ir <strong>GPS Nutolus</strong>) ir kilnokite su <strong>⬆️ / ⬇️</strong>.</p>
+                        <p class="text-[11px] text-slate-400">Pridėkite su AI Inžinieriumi viršuje arba po vieną taisyklę iš sąrašo ir kilnokite su <strong>⬆️ / ⬇️</strong>.</p>
                     </div>
 
                     <div class="flex items-center gap-2 shrink-0">
@@ -226,10 +292,9 @@ export function bindRelayControlEvents(currentUser, dev, executeCommand, onConfi
                     if (!autoChecked) return;
 
                     const stateKey = `${dev.id}_${rule.type}`;
-                    const prevState = geoZoneState[stateKey]; // 'inside' | 'outside'
+                    const prevState = geoZoneState[stateKey];
 
                     if (isEnterRule) {
-                        // Priartėjimo taisyklė: suveikia kai esi zonoje (≤ radM), o prieš tai nebuvai 'inside'
                         if (isInside && prevState !== 'inside') {
                             geoZoneState[stateKey] = 'inside';
                             triggerGeoAction(rule, cfg, dev, executeCommand, `📍 Priartėjote (${distM} m ≤ ${radM} m)`);
@@ -237,7 +302,6 @@ export function bindRelayControlEvents(currentUser, dev, executeCommand, onConfi
                             geoZoneState[stateKey] = 'outside';
                         }
                     } else {
-                        // Nutolimo taisyklė: suveikia kai nutolsti (> radM), o prieš tai nebuvai 'outside'
                         if (!isInside && prevState !== 'outside') {
                             geoZoneState[stateKey] = 'outside';
                             triggerGeoAction(rule, cfg, dev, executeCommand, `🚗 Nutolote (${distM} m > ${radM} m)`);
@@ -261,7 +325,7 @@ export function bindRelayControlEvents(currentUser, dev, executeCommand, onConfi
                 <div class="py-8 text-center bg-tractorSurface/60 border border-dashed border-tractorBorder rounded-2xl space-y-1.5">
                     <span class="text-2xl block">⚡</span>
                     <strong class="text-xs block" style="color: var(--text-main);">Dar nepridėta nė viena automatinė taisyklė</strong>
-                    <p class="text-[11px] text-slate-400">Pasirinkite taisyklę sąraše viršuje ir paspauskite <strong>„➕ Pridėti taisyklę“</strong>.</p>
+                    <p class="text-[11px] text-slate-400">Pasinaudokite <strong>🤖 AI Inžinieriumi</strong> viršuje arba pridėkite taisyklę rankiniu būdu.</p>
                 </div>
             `;
             return;
@@ -275,6 +339,165 @@ export function bindRelayControlEvents(currentUser, dev, executeCommand, onConfi
 
     renderRulesListUi();
     setTimeout(() => initRelayMiniMap(cfg), 120);
+
+    // 🤖 AI INŽINIERIAUS IR BALSO (LT) LOGIKA
+    const promptInp = document.getElementById('inp-relay-ai-prompt');
+    const askBtn = document.getElementById('btn-relay-ai-ask');
+    const voiceBtn = document.getElementById('btn-relay-ai-voice');
+    const resultBox = document.getElementById('box-relay-ai-result');
+
+    document.querySelectorAll('.btn-ai-preset').forEach(btn => {
+        btn.onclick = () => {
+            if (promptInp) {
+                promptInp.value = btn.getAttribute('data-ai-preset') || '';
+                askBtn?.click();
+            }
+        };
+    });
+
+    if (voiceBtn) {
+        voiceBtn.onclick = () => {
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) {
+                showBottomToast("Jūsų naršyklė nepalaiko tiesioginio balso atpažinimo – įrašykite tekstą arba naudokite klaviatūros mikrofoną.", "warning");
+                return;
+            }
+            const rec = new SpeechRec();
+            rec.lang = 'lt-LT';
+            rec.interimResults = false;
+            rec.maxAlternatives = 1;
+
+            const iconEl = document.getElementById('relay-voice-icon');
+            const txtEl = document.getElementById('relay-voice-text');
+            if (iconEl) iconEl.textContent = '🔴';
+            if (txtEl) txtEl.textContent = 'Klausau...';
+
+            rec.onresult = (event) => {
+                const spoken = event.results?.[0]?.[0]?.transcript || '';
+                if (promptInp && spoken) {
+                    promptInp.value = spoken;
+                    showBottomToast(`🎤 Išgirdau: „${spoken}“`);
+                    askBtn?.click();
+                }
+            };
+            rec.onerror = () => {
+                showBottomToast("Nepavyko atpažinti balso. Pabandykite dar kartą.", "warning");
+            };
+            rec.onend = () => {
+                if (iconEl) iconEl.textContent = '🎤';
+                if (txtEl) txtEl.textContent = 'Balsu';
+            };
+            rec.start();
+        };
+    }
+
+    if (askBtn) {
+        askBtn.onclick = async () => {
+            const text = promptInp?.value.trim();
+            if (!text) {
+                showBottomToast("Įrašykite arba pasakykite balsu, ką norite padaryti!", "warning");
+                return;
+            }
+
+            const origHtml = askBtn.innerHTML;
+            askBtn.innerHTML = `<span>⏳</span> <span>AI Inžinierius skaičiuoja...</span>`;
+            askBtn.disabled = true;
+
+            try {
+                const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/askRelayAiAssistant", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        userId: currentUser?.uid || "anonymous",
+                        deviceName: dev.name,
+                        prompt: text,
+                        currentRules: cfg.rulesList
+                    })
+                });
+                const data = await res.json();
+                if (!data || !data.success) {
+                    showBottomToast("Klaida: " + (data?.error || "Nepavyko gauti AI atsakymo"), "error");
+                    return;
+                }
+
+                lastAiSuggestedPlan = data;
+                const rulesCount = Array.isArray(data.rulesList) ? data.rulesList.length : 0;
+                const rulesPreviewHtml = (data.rulesList || []).map((r, i) => {
+                    const meta = RULE_CATALOG[r.type] || { title: r.type };
+                    return `<span class="px-2 py-1 rounded-lg bg-tractorBg border border-tractorBorder font-bold text-[11px]" style="color: var(--text-main);">#${i + 1} ${meta.title}</span>`;
+                }).join('');
+
+                if (resultBox) {
+                    resultBox.classList.remove('hidden');
+                    resultBox.innerHTML = `
+                        <div class="space-y-3">
+                            <div class="flex items-start gap-2.5">
+                                <span class="text-xl">👷‍♂️</span>
+                                <div class="space-y-1 flex-1">
+                                    <strong class="text-amber-400 uppercase text-[10px] font-extrabold tracking-wider block">AI Inžinieriaus Atsakymas</strong>
+                                    <p class="text-xs leading-relaxed" style="color: var(--text-main);">${data.engineerReply || ''}</p>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                <div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder space-y-1">
+                                    <span class="text-[10px] font-extrabold uppercase text-green-400 block">🛒 Ką pirkti / kokia relė tinka:</span>
+                                    <strong class="text-xs block" style="color: var(--text-main);">${data.recommendedRelay || 'Shelly 1PM Gen3'}</strong>
+                                </div>
+                                <div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder space-y-1">
+                                    <span class="text-[10px] font-extrabold uppercase text-sky-400 block">🔌 Kaip saugiai pajungti laidus:</span>
+                                    <p class="text-[11px] text-slate-300 leading-relaxed">${data.wiringGuide || ''}</p>
+                                </div>
+                            </div>
+
+                            ${data.missingRule?.isMissing ? `
+                                <div class="p-3 bg-amber-500/15 border border-amber-500/40 rounded-xl flex items-start gap-2.5">
+                                    <span class="text-base">📨</span>
+                                    <div class="text-[11px] leading-relaxed">
+                                        <strong class="text-amber-400 block">Naujos taisyklės užklausa išsiųsta JurgisAgro kūrėjui!</strong>
+                                        <span class="text-slate-300">Pastebėjau, kad pageidaujate: <em>„${data.missingRule.featureTitle}“</em>. Informavau kūrėją Petrą, kad pridėtų šią taisyklę, o kol kas žemiau paruošiau geriausią šiuo metu veikiantį rinkinį!</span>
+                                    </div>
+                                </div>
+                            ` : ''}
+
+                            ${rulesCount > 0 ? `
+                                <div class="pt-2 border-t border-tractorBorder/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="text-[10px] font-bold uppercase text-slate-400">Paruoštos taisyklės:</span>
+                                        ${rulesPreviewHtml}
+                                    </div>
+                                    <button type="button" id="btn-apply-ai-rules-now" style="background-color: #2E7D32; color: #FFFFFF;" class="h-10 px-4 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer transition shrink-0 flex items-center justify-center gap-1.5">
+                                        <span>✅</span> <span>Sudėti šias taisykles į relę (${rulesCount} vnt.)</span>
+                                    </button>
+                                </div>
+                            ` : ''}
+                        </div>
+                    `;
+
+                    document.getElementById('btn-apply-ai-rules-now')?.addEventListener('click', () => {
+                        if (!lastAiSuggestedPlan || !Array.isArray(lastAiSuggestedPlan.rulesList)) return;
+                        cfg.rulesList = JSON.parse(JSON.stringify(lastAiSuggestedPlan.rulesList));
+                        if (lastAiSuggestedPlan.suggestedPulseSeconds) {
+                            cfg.pulseSeconds = Number(lastAiSuggestedPlan.suggestedPulseSeconds);
+                            const pulseInp = document.getElementById('inp-pulse-sec');
+                            if (pulseInp) pulseInp.value = cfg.pulseSeconds;
+                        }
+                        cfg.autopilotEnabled = true;
+                        const autoChk = document.getElementById('chk-relay-autopilot');
+                        if (autoChk) autoChk.checked = true;
+
+                        renderRulesListUi();
+                        showBottomToast(`✨ AI Inžinierius sudėjo ${cfg.rulesList.length} taisykles! Nepamirškite paspausti „💾 Išsaugoti Nustatymus“.`);
+                    });
+                }
+            } catch (err) {
+                showBottomToast("Ryšio klaida: " + err.message, "error");
+            } finally {
+                askBtn.innerHTML = origHtml;
+                askBtn.disabled = false;
+            }
+        };
+    }
 
     const existingAutoOffRule = cfg.rulesList.find(r => r.type === 'auto_off');
     if (dev.telemetry?.fanOnOff === 'on') {
@@ -456,6 +679,16 @@ function renderSingleRuleCardHtml(rule, idx, totalCount) {
                     <option value="snow" ${p.condition === 'snow' ? 'selected' : ''}>❄️ Kai SNINGA</option>
                     <option value="no_snow" ${p.condition === 'no_snow' ? 'selected' : ''}>🌤️ Tik kai NESNINGA</option>
                 </select>
+            </div>`;
+    } else if (rule.type === 'solar_snow_detect') {
+        bodyHtml = `
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="text-slate-400">Kai saulės radiacija &ge;</span>
+                <input data-param="minRadiationWm2" data-idx="${idx}" type="number" step="10" min="50" max="800" value="${p.minRadiationWm2 ?? 150}" class="rule-param-input w-20 h-8 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold text-center" style="color: var(--text-main);">
+                <span class="font-bold text-amber-500">W/m²</span>
+                <span class="text-slate-400">, bet elektrinė gamina &le;</span>
+                <input data-param="maxSolarKw" data-idx="${idx}" type="number" step="0.05" min="0" max="5" value="${p.maxSolarKw ?? 0.15}" class="rule-param-input w-20 h-8 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold text-center" style="color: var(--text-main);">
+                <span class="font-bold text-sky-400">kW (užsnigę moduliai!)</span>
             </div>`;
     } else if (rule.type === 'temp') {
         bodyHtml = `
