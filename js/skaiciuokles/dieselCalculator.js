@@ -8,13 +8,17 @@ import { refreshSettingsMap } from '../sistema/settings.js';
 import { FARM_PRICES } from '../ukis/cropPlanner.js';
 
 let activeDieselSuppliers = [];
-let officialBenchmark = null; // 🌟 JOKIŲ STATINIŲ KAINŲ! Užkraunama dinamiškai iš ORLEN / LEA
+let officialBenchmark = null; // 🌟 100% TIKRI DUOMENYS IŠ AB ORLEN LIETUVA
 let unsubscribeDiesel = null;
 let currentDieselCoords = { lat: 54.8985, lng: 23.9036, name: "Apytikslė vieta (Lietuva)" };
 let userGarageCoords = null;
 let userFieldsList = [];
 let lastDieselUpdatedFormatted = null;
 let lastRankedDieselList = [];
+
+// 📈 GRAFIKO BŪSENA (NUMATYTASIS 1M, NES KAUPIMAS PRASIDEDA NUO ORLEN MĖNESIO LENTELĖS)
+let activeDieselRange = '1M';
+let hoveredDieselPoint = null;
 
 const dieselState = {
     volumeLiters: 5000,
@@ -54,7 +58,7 @@ export function renderDieselCalculator(container, currentUser, userData) {
     container.innerHTML = `
         <div class="space-y-4 max-w-6xl mx-auto w-full">
             
-            <div class="bg-tractorSurface border border-tractorBorder rounded-2xl p-3.5 sm:p-5 md:p-6 space-y-4 shadow-xl">
+            <div class="bg-tractorSurface border border-tractorBorder rounded-2xl p-3.5 sm:p-5 md:p-6 space-y-3.5 shadow-xl">
                 
                 <!-- HEADERIS IR PVM PERJUNGIKLIS -->
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-tractorBorder/70 pb-3">
@@ -98,7 +102,7 @@ export function renderDieselCalculator(container, currentUser, userData) {
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                     
                     <!-- 1 KORTELĖ: OFICIALI ORLEN BAZINĖ KAINA -->
-                    <div class="bg-tractorBg border border-tractorBorder p-4 rounded-2xl flex flex-col justify-between space-y-2">
+                    <div class="bg-tractorBg border border-tractorBorder p-3.5 sm:p-4 rounded-2xl flex flex-col justify-between space-y-1.5">
                         <div class="flex justify-between items-start">
                             <span class="text-[10px] sm:text-[11px] uppercase font-bold text-slate-400 tracking-wider">
                                 Oficiali didmeninė bazinė kaina
@@ -107,8 +111,9 @@ export function renderDieselCalculator(container, currentUser, userData) {
                                 ORLEN Lietuva
                             </span>
                         </div>
-                        <div class="flex items-baseline gap-2.5">
+                        <div class="flex items-baseline gap-2.5 flex-wrap">
                             <strong id="benchmark-main-price" class="text-2xl sm:text-3xl font-black font-mono text-white animate-pulse">Kraunama...</strong>
+                            <span id="benchmark-price-change" class="text-xs font-mono font-bold"></span>
                             <span id="benchmark-sub-price" class="text-xs font-mono text-slate-400"></span>
                         </div>
                         <p class="text-[11px] text-slate-400">
@@ -117,7 +122,7 @@ export function renderDieselCalculator(container, currentUser, userData) {
                     </div>
 
                     <!-- 2 KORTELĖ: ORIENTACINĖ UŽSAKYMO SUMA -->
-                    <div class="bg-tractorPrimary/15 border-2 border-tractorPrimary p-4 rounded-2xl flex flex-col justify-between space-y-2 shadow-lg">
+                    <div class="bg-tractorPrimary/15 border-2 border-tractorPrimary p-3.5 sm:p-4 rounded-2xl flex flex-col justify-between space-y-1.5 shadow-lg">
                         <div class="flex justify-between items-start">
                             <span id="order-calc-title" class="text-[10px] sm:text-[11px] uppercase font-black text-tractorPrimaryLight tracking-wider">
                                 Orientacinė užsakymo suma (${dieselState.volumeLiters.toLocaleString('lt-LT')} l)
@@ -137,8 +142,37 @@ export function renderDieselCalculator(container, currentUser, userData) {
 
                 </div>
 
+                <!-- 📈 KOMPAKTIŠKAS ORLEN KAINŲ GRAFIKO BLOKAS (FIKSUOTAS 150px AUKŠTIS) -->
+                <div class="space-y-1.5 bg-tractorBg/90 border border-tractorBorder px-3 py-2.5 sm:px-4 sm:py-3 rounded-2xl">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-tractorBorder/60 pb-2">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="text-xs sm:text-sm font-bold text-white" id="diesel-chart-title">
+                                ⛽ Žymėtas dyzelinas (Gazolas) <span class="text-xs font-normal text-slate-400">(AB ORLEN Lietuva didmena • Be PVM)</span>
+                            </span>
+                            <span class="text-xs text-slate-400 font-mono" id="diesel-chart-hover-val"></span>
+                        </div>
+
+                        <!-- PERIODŲ MYGTUKAI -->
+                        <div class="flex items-center gap-1 bg-tractorSurface p-0.5 rounded-xl border border-tractorBorder self-start sm:self-auto">
+                            <button type="button" class="btn-diesel-range px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer" data-range="1W">1 sav.</button>
+                            <button type="button" class="btn-diesel-range px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer" data-range="1M">1 mėn.</button>
+                            <button type="button" class="btn-diesel-range px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer" data-range="3M">3 mėn.</button>
+                            <button type="button" class="btn-diesel-range px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer" data-range="6M">6 mėn.</button>
+                            <button type="button" class="btn-diesel-range px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer" data-range="1Y">1 metai</button>
+                        </div>
+                    </div>
+
+                    <!-- GRIEŽTAI FIKSUOTO 150px AUKŠČIO CANVAS GRAFIKAS -->
+                    <div class="relative w-full select-none cursor-crosshair overflow-hidden" style="height: 150px; max-height: 150px;">
+                        <canvas id="diesel-canvas" class="w-full block" style="height: 150px; max-height: 150px;"></canvas>
+                        <div id="diesel-chart-empty-msg" class="hidden absolute inset-0 flex items-center justify-center text-xs text-slate-400 text-center px-4">
+                            Laukiama oficialios AB ORLEN Lietuva kainų istorijos sinchronizacijos...
+                        </div>
+                    </div>
+                </div>
+
                 <!-- KIEKIO IR VIETOS ĮVEDIMAS -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 pt-1">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 pt-0.5">
                     <div class="space-y-1">
                         <div class="flex justify-between items-center text-[10px] sm:text-[11px]">
                             <label class="font-bold text-tractorPrimaryLight uppercase tracking-wider">Norimas pirkti kiekis į ūkio talpą</label>
@@ -150,7 +184,7 @@ export function renderDieselCalculator(container, currentUser, userData) {
                         </div>
                         <div class="relative">
                             <input id="diesel-volume-input" type="number" step="500" value="${dieselState.volumeLiters}" 
-                                class="w-full h-12 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl pl-3 pr-24 text-sm sm:text-base text-white font-mono font-bold outline-none">
+                                class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl pl-3 pr-24 text-sm sm:text-base text-white font-mono font-bold outline-none">
                             <span id="diesel-unit-label" class="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] sm:text-xs font-bold text-slate-400 pointer-events-none">litrų (~4.2 t)</span>
                         </div>
                     </div>
@@ -210,6 +244,8 @@ export function renderDieselCalculator(container, currentUser, userData) {
     setupEvents(currentUser, userData);
     setupDieselSheetEvents();
     updateQuickVolButtons();
+    updateDieselRangeButtons();
+    initDieselCanvasChart();
     listenToDieselFirebase();
 }
 
@@ -268,6 +304,7 @@ function setupEvents(currentUser) {
         btnVatNo.className = "px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold bg-tractorPrimary text-white shadow cursor-pointer";
         btnVatYes.className = "px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold text-slate-300 hover:text-white cursor-pointer";
         updateCalculatorSummary();
+        drawDieselChart();
         renderNearestSuppliers();
     };
 
@@ -276,6 +313,7 @@ function setupEvents(currentUser) {
         btnVatYes.className = "px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold bg-tractorPrimary text-white shadow cursor-pointer";
         btnVatNo.className = "px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold text-slate-300 hover:text-white cursor-pointer";
         updateCalculatorSummary();
+        drawDieselChart();
         renderNearestSuppliers();
     };
 
@@ -296,6 +334,15 @@ function setupEvents(currentUser) {
             renderNearestSuppliers();
         };
     });
+
+    document.querySelectorAll('.btn-diesel-range').forEach(btn => {
+        btn.onclick = () => {
+            activeDieselRange = btn.getAttribute('data-range');
+            hoveredDieselPoint = null;
+            updateDieselRangeButtons();
+            drawDieselChart();
+        };
+    });
 }
 
 function updateQuickVolButtons() {
@@ -307,6 +354,224 @@ function updateQuickVolButtons() {
             btn.className = "btn-quick-vol px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer bg-tractorBg border-tractorBorder text-slate-300 hover:text-white";
         }
     });
+}
+
+function updateDieselRangeButtons() {
+    document.querySelectorAll('.btn-diesel-range').forEach(btn => {
+        const r = btn.getAttribute('data-range');
+        if (r === activeDieselRange) {
+            btn.className = "btn-diesel-range px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold bg-tractorPrimary text-white shadow cursor-pointer";
+        } else {
+            btn.className = "btn-diesel-range px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-bold text-slate-400 hover:text-white cursor-pointer";
+        }
+    });
+}
+
+function filterDieselDataByRange(history, range) {
+    if (!Array.isArray(history) || history.length === 0) return [];
+
+    const latestDateStr = history[history.length - 1].date;
+    const refDate = latestDateStr ? new Date(latestDateStr) : new Date();
+    let daysToSubtract = 30;
+
+    switch (range) {
+        case '1W': daysToSubtract = 7; break;
+        case '1M': daysToSubtract = 31; break;
+        case '3M': daysToSubtract = 92; break;
+        case '6M': daysToSubtract = 183; break;
+        case '1Y': daysToSubtract = 365; break;
+    }
+
+    const cutoffDate = new Date(refDate);
+    cutoffDate.setDate(refDate.getDate() - daysToSubtract);
+    const cutoffStr = cutoffDate.toISOString().split("T")[0];
+
+    const filtered = history.filter(item => item.date >= cutoffStr);
+    return filtered.length >= 2 ? filtered : history;
+}
+
+function getActiveDieselChartData() {
+    if (!officialBenchmark || !Array.isArray(officialBenchmark.history)) return [];
+    const mult = dieselState.includeVat ? 1.21 : 1;
+    const raw = filterDieselDataByRange(officialBenchmark.history, activeDieselRange);
+    return raw.map(d => ({
+        ...d,
+        displayPrice: parseFloat((d.price * mult).toFixed(3))
+    }));
+}
+
+function initDieselCanvasChart() {
+    const canvas = document.getElementById('diesel-canvas');
+    if (!canvas) return;
+
+    const onMove = (clientX) => {
+        if (!officialBenchmark) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = clientX - rect.left;
+        const data = getActiveDieselChartData();
+
+        if (data.length < 2) return;
+
+        const idx = Math.min(Math.max(0, Math.round((x / rect.width) * (data.length - 1))), data.length - 1);
+        hoveredDieselPoint = data[idx];
+
+        const hoverLabel = document.getElementById('diesel-chart-hover-val');
+        if (hoverLabel && hoveredDieselPoint) {
+            hoverLabel.innerHTML = `• <strong class="text-green-500 font-bold">${hoveredDieselPoint.displayPrice.toFixed(3)} €/l</strong> (${hoveredDieselPoint.date})`;
+        }
+
+        drawDieselChart();
+    };
+
+    canvas.onmousemove = (e) => onMove(e.clientX);
+    canvas.ontouchmove = (e) => {
+        if (e.touches.length > 0) onMove(e.touches[0].clientX);
+    };
+
+    canvas.onmouseleave = () => {
+        hoveredDieselPoint = null;
+        const hoverLabel = document.getElementById('diesel-chart-hover-val');
+        if (hoverLabel) hoverLabel.innerHTML = '';
+        drawDieselChart();
+    };
+
+    window.addEventListener('resize', drawDieselChart);
+}
+
+function drawDieselChart() {
+    const canvas = document.getElementById('diesel-canvas');
+    const emptyMsg = document.getElementById('diesel-chart-empty-msg');
+    if (!canvas || !officialBenchmark) return;
+
+    const data = getActiveDieselChartData();
+    const totalPoints = Array.isArray(officialBenchmark.history) ? officialBenchmark.history.length : 0;
+
+    const chartTitle = document.getElementById('diesel-chart-title');
+    if (chartTitle) {
+        const vatText = dieselState.includeVat ? 'Su PVM' : 'Be PVM';
+        const countBadge = totalPoints > 0 ? ` • Sukaupta: ${totalPoints} d.` : '';
+        chartTitle.innerHTML = `⛽ Žymėtas dyzelinas (Gazolas) <span class="text-xs font-normal text-slate-400">(AB ORLEN Lietuva didmena • ${vatText}${countBadge})</span>`;
+    }
+
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const width = rect.width;
+    const height = 150; // Griežtai fiksuotas 150px aukštis
+
+    if (width === 0) return;
+
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.scale(dpr, dpr);
+
+    ctx.clearRect(0, 0, width, height);
+
+    if (data.length < 2) {
+        if (emptyMsg) emptyMsg.classList.remove('hidden');
+        return;
+    }
+    if (emptyMsg) emptyMsg.classList.add('hidden');
+
+    const prices = data.map(d => d.displayPrice);
+    const minVal = Math.min(...prices);
+    const maxVal = Math.max(...prices);
+    const spread = Math.max(0.02, maxVal - minVal);
+    const minPrice = Math.max(0.5, minVal - spread * 0.18);
+    const maxPrice = maxVal + spread * 0.18;
+
+    const padTop = 8;
+    const padBottom = 18;
+    const padLeft = 46;
+    const padRight = 8;
+
+    const chartW = width - padLeft - padRight;
+    const chartH = height - padTop - padBottom;
+
+    const isLight = document.documentElement.classList.contains('light-theme');
+    const gridColor = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)';
+    const textColor = isLight ? '#64748B' : '#94A3B8';
+
+    ctx.font = '10px Inter, sans-serif';
+    ctx.fillStyle = textColor;
+    ctx.textAlign = 'right';
+
+    const steps = 3;
+    for (let i = 0; i <= steps; i++) {
+        const p = minPrice + ((maxPrice - minPrice) * (i / steps));
+        const y = padTop + chartH - ((p - minPrice) / (maxPrice - minPrice)) * chartH;
+
+        ctx.strokeStyle = gridColor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(width - padRight, y);
+        ctx.stroke();
+
+        ctx.fillText(`${p.toFixed(2)} €`, padLeft - 6, y + 3);
+    }
+
+    const points = data.map((d, idx) => {
+        const x = padLeft + (idx / (data.length - 1)) * chartW;
+        const y = padTop + chartH - ((d.displayPrice - minPrice) / (maxPrice - minPrice)) * chartH;
+        return { x, y, ...d };
+    });
+
+    const grad = ctx.createLinearGradient(0, padTop, 0, height - padBottom);
+    grad.addColorStop(0, "rgba(22, 163, 74, 0.28)");
+    grad.addColorStop(1, "rgba(22, 163, 74, 0.0)");
+
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+    }
+    ctx.lineTo(points[points.length - 1].x, padTop + chartH);
+    ctx.lineTo(points[0].x, padTop + chartH);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    const lineColor = "#F59E0B";
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+    }
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    const dateSteps = Math.min(5, data.length);
+    for (let i = 0; i < dateSteps; i++) {
+        const idx = Math.floor((i / (dateSteps - 1)) * (data.length - 1));
+        const pt = points[idx];
+        ctx.fillText(data[idx].shortDate, pt.x, height - 3);
+    }
+
+    if (hoveredDieselPoint) {
+        const hoveredPt = points.find(p => p.date === hoveredDieselPoint.date) || points[points.length - 1];
+
+        ctx.strokeStyle = isLight ? '#0F172A' : '#FFFFFF';
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(hoveredPt.x, padTop);
+        ctx.lineTo(hoveredPt.x, padTop + chartH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = lineColor;
+        ctx.beginPath();
+        ctx.arc(hoveredPt.x, hoveredPt.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+    }
 }
 
 function setupLocationSelect(currentUser, userData) {
@@ -432,16 +697,21 @@ function listenToDieselFirebase() {
         snapshot.forEach(doc => {
             const data = doc.data();
 
-            // 🌟 DINAMIŠKAI PASIIMAME REALIĄ BAZINĘ KAINĄ IŠ FIRESTORE
+            // 🌟 TIK TIKRI DUOMENYS IŠ FIRESTORE (ORLEN LIETUVA)
             if (doc.id === "market_benchmark" || data.isBenchmark) {
+                const baseNoVat = Number(data.officialBasePriceNoVat) || 1.449;
+                const rawHistory = Array.isArray(data.history) ? data.history : [];
+
                 officialBenchmark = {
-                    officialBasePriceNoVat: Number(data.officialBasePriceNoVat) || 1.582,
-                    officialBasePriceVat: Number(data.officialBasePriceVat) || parseFloat(((Number(data.officialBasePriceNoVat) || 1.582) * 1.21).toFixed(3)),
+                    officialBasePriceNoVat: baseNoVat,
+                    officialBasePriceVat: Number(data.officialBasePriceVat) || parseFloat((baseNoVat * 1.21).toFixed(3)),
                     exciseDutyPerLiter: Number(data.exciseDutyPerLiter) || 0.060,
-                    source: data.source || "AB ORLEN Lietuva (Oficiali didmenos bazė)"
+                    source: data.source || "AB ORLEN Lietuva (Oficiali didmenos bazė)",
+                    change: data.change || null,
+                    isPositive: typeof data.isPositive === 'boolean' ? data.isPositive : false,
+                    history: rawHistory
                 };
 
-                // Dinamiškai atnaujiname ūkio gamybos planavimo kuro kainą
                 if (FARM_PRICES) {
                     FARM_PRICES.diesel = officialBenchmark.officialBasePriceNoVat;
                 }
@@ -466,6 +736,7 @@ function listenToDieselFirebase() {
 
         updateLocationDisplay();
         updateCalculatorSummary();
+        drawDieselChart();
         renderNearestSuppliers();
     });
 }
@@ -481,6 +752,7 @@ function updateCalculatorSummary() {
     const sumVat = Math.round(volume * baseVat);
 
     const elBenchMain = document.getElementById('benchmark-main-price');
+    const elBenchChange = document.getElementById('benchmark-price-change');
     const elBenchSub = document.getElementById('benchmark-sub-price');
     const elBenchTag = document.getElementById('benchmark-source-tag');
     const elBenchExcise = document.getElementById('benchmark-excise-label');
@@ -498,6 +770,19 @@ function updateCalculatorSummary() {
     }
     if (elBenchExcise) {
         elBenchExcise.textContent = `${officialBenchmark.exciseDutyPerLiter.toFixed(3)} €/l`;
+    }
+
+    if (elBenchChange) {
+        if (officialBenchmark.history && officialBenchmark.history.length >= 2) {
+            const mult = dieselState.includeVat ? 1.21 : 1;
+            const h = officialBenchmark.history;
+            const diff = (h[h.length - 1].price - h[h.length - 2].price) * mult;
+            const sign = diff > 0 ? '+' : '';
+            elBenchChange.textContent = `${sign}${diff.toFixed(3)} €/l`;
+            elBenchChange.className = `text-xs font-mono font-bold ${diff <= 0 ? 'text-green-400' : 'text-red-400'}`;
+        } else {
+            elBenchChange.textContent = '';
+        }
     }
 
     if (dieselState.includeVat) {

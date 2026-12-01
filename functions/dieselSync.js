@@ -74,8 +74,20 @@ function getOfficialFullDieselSuppliersRegistry() {
   ];
 }
 
+function normalizeIsoDate(raw) {
+  const parts = String(raw || "").trim().split("-");
+  if (parts.length !== 3) return raw;
+  return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
+}
+
+function toShortDate(isoDate) {
+  const parts = String(isoDate || "").split("-");
+  if (parts.length !== 3) return isoDate;
+  return `${parts[1]}-${parts[2]}`;
+}
+
 /**
- * 🌟 NUSKAITO TIKRĄ DIDMENINĘ ŽYMĖTO DYZELINO KAINĄ IŠ OFICIALAUS ORLEN PUSLAPIO
+ * 🌟 NUSKAITO TIKRĄ DIDMENINĘ ŽYMĖTO DYZELINO KAINĄ IR VISAS OFICIALIAS EILUTES IŠ ORLEN PUSLAPIO
  */
 async function fetchLiveOrlenDieselBenchmark() {
   console.log("⛽ Jungiamasi prie AB ORLEN Lietuva oficialaus default_lt_M.aspx puslapio...");
@@ -99,27 +111,81 @@ async function fetchLiveOrlenDieselBenchmark() {
   }
 
   const endIdx = html.indexOf("<h4>A95</h4>", startIdx);
-  const section = endIdx !== -1 ? html.slice(startIdx, endIdx) : html.slice(startIdx, startIdx + 3000);
+  const section = endIdx !== -1 ? html.slice(startIdx, endIdx) : html.slice(startIdx, startIdx + 15000);
 
-  const rowRegex = /<tr[^>]*>\s*<th[^>]*>\s*([0-9]{4}-[0-9]{1,2}-[0-9]{1,2})\s*<\/th>\s*<td[^>]*>\s*([0-9\.,]+)\s*<\/td>\s*<td[^>]*>\s*([0-9\.,]+)\s*<\/td>/i;
-  const match = section.match(rowRegex);
+  const globalRowRegex = /<tr[^>]*>\s*<th[^>]*>\s*([0-9]{4}-[0-9]{1,2}-[0-9]{1,2})\s*<\/th>\s*<td[^>]*>\s*([0-9\.,]+)\s*<\/td>\s*<td[^>]*>\s*([0-9\.,]+)\s*<\/td>/gi;
+  const scrapedHistory = [];
+  let match;
 
-  if (match && match[3]) {
-    const rawEur = match[3].replace(',', '.').trim();
+  while ((match = globalRowRegex.exec(section)) !== null) {
+    const rawEur = match[3].replace(",", ".").trim();
     const pricePerLiter = parseFloat(rawEur);
-    const dateStr = match[1].trim();
+    const dateStr = normalizeIsoDate(match[1]);
 
     if (pricePerLiter >= 0.80 && pricePerLiter <= 3.00) {
-      console.log(`✅ [ORLEN TIESIOGIAI] Rasta šviežiausia kaina: ${pricePerLiter} €/l (${dateStr})`);
-      return {
-        priceNoVat: pricePerLiter,
-        priceDate: dateStr,
-        source: "AB ORLEN Lietuva (Oficiali didmenos bazė)"
-      };
+      scrapedHistory.push({
+        date: dateStr,
+        shortDate: toShortDate(dateStr),
+        price: parseFloat(pricePerLiter.toFixed(3))
+      });
     }
   }
 
+  if (scrapedHistory.length > 0) {
+    const latest = scrapedHistory[0];
+    console.log(`✅ [ORLEN TIESIOGIAI] Rasta šviežiausia kaina: ${latest.price} €/l (${latest.date}), ištraukta tikrų ORLEN eilučių: ${scrapedHistory.length}`);
+    return {
+      priceNoVat: latest.price,
+      priceDate: latest.date,
+      scrapedHistory,
+      source: "AB ORLEN Lietuva (Oficiali didmenos bazė)"
+    };
+  }
+
   throw new Error("Nepavyko automatiškai ištraukti kainos iš ORLEN lentelės.");
+}
+
+/**
+ * 🌟 APJUNGIA TIK ANKSČIAU SUKAUPTUS IR ŠIANDIEN NUSKAITYTUS OFICIALIUS ORLEN DUOMENIS
+ * Jokių simuliacijų, jokių pašalinių šaltinių – 100% ORLEN archyvas!
+ */
+function mergeOfficialOrlenHistory(existingHistory, scrapedHistory) {
+  const historyMap = new Map();
+
+  // 1. Pasiimame anksčiau mūsų duomenų bazėje jau sukauptus tikrus ORLEN įrašus
+  if (Array.isArray(existingHistory)) {
+    existingHistory.forEach((pt) => {
+      if (pt && pt.date && typeof pt.price === "number" && pt.isOfficialOrlen === true) {
+        const iso = normalizeIsoDate(pt.date);
+        historyMap.set(iso, {
+          date: iso,
+          shortDate: toShortDate(iso),
+          price: parseFloat(pt.price.toFixed(3)),
+          isOfficialOrlen: true
+        });
+      }
+    });
+  }
+
+  // 2. Uždedame šviežiai iš ORLEN puslapio nuskaitytas tikras datas ir kainas
+  if (Array.isArray(scrapedHistory)) {
+    scrapedHistory.forEach((pt) => {
+      if (pt && pt.date && typeof pt.price === "number") {
+        const iso = normalizeIsoDate(pt.date);
+        historyMap.set(iso, {
+          date: iso,
+          shortDate: toShortDate(iso),
+          price: parseFloat(pt.price.toFixed(3)),
+          isOfficialOrlen: true
+        });
+      }
+    });
+  }
+
+  // Rikiuojame chronologiškai (nuo seniausios iki naujausios) ir saugome iki 370 dienų
+  return Array.from(historyMap.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-370);
 }
 
 async function executeDieselSync(db, admin) {
@@ -129,16 +195,39 @@ async function executeDieselSync(db, admin) {
   const priceNoVat = Number(benchmark.priceNoVat);
   const priceVat = parseFloat((priceNoVat * 1.21).toFixed(3));
 
+  const marketRef = db.collection("diesel_prices").doc("market_benchmark");
+  let existingHistory = [];
+  try {
+    const existingSnap = await marketRef.get();
+    if (existingSnap.exists && Array.isArray(existingSnap.data().history)) {
+      existingHistory = existingSnap.data().history;
+    }
+  } catch (e) {
+    console.warn("⚠️ Nepavyko nuskaityti ankstesnės ORLEN istorijos:", e.message);
+  }
+
+  const mergedHistory = mergeOfficialOrlenHistory(existingHistory, benchmark.scrapedHistory);
+
+  let changeValue = 0;
+  if (mergedHistory.length >= 2) {
+    const lastPt = mergedHistory[mergedHistory.length - 1];
+    const prevPt = mergedHistory[mergedHistory.length - 2];
+    changeValue = parseFloat((lastPt.price - prevPt.price).toFixed(3));
+  }
+  const changeFormatted = `${changeValue >= 0 ? "+" : ""}${changeValue.toFixed(3)} €/l`;
+
   const batch = db.batch();
 
-  // 1. Įrašome tikrą gautą kainą į Firestore
-  const marketRef = db.collection("diesel_prices").doc("market_benchmark");
+  // 1. Įrašome tikrą gautą ORLEN kainą ir tikrą ORLEN istoriją į Firestore
   batch.set(marketRef, {
     isBenchmark: true,
     officialBasePriceNoVat: priceNoVat,
     officialBasePriceVat: priceVat,
     exciseDutyPerLiter: 0.060,
     priceDate: benchmark.priceDate || null,
+    change: changeFormatted,
+    isPositive: changeValue >= 0,
+    history: mergedHistory,
     source: benchmark.source,
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   }, { merge: true });
@@ -161,7 +250,7 @@ async function executeDieselSync(db, admin) {
   });
 
   await batch.commit();
-  console.log(`✅ [DieselSync] SĖKMINGAI ATNAUJINTOS ${suppliers.length} KURO BAZĖS! Didmenos bazė: ${priceNoVat} €/l`);
+  console.log(`✅ [DieselSync] SĖKMINGAI ATNAUJINTOS ${suppliers.length} KURO BAZĖS IR TIKRA ORLEN ISTORIJA (${mergedHistory.length} įrašų)! Didmenos bazė: ${priceNoVat} €/l`);
   return suppliers;
 }
 
