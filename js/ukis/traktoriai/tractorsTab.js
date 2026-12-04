@@ -5,7 +5,8 @@ import {
     renderTractorFleetCardsSection,
     bindFleetCardsEvents,
     stopLiveTractorSimulation,
-    setLiveTractorVraRate
+    setLiveTractorVraRate,
+    liveUpdateOpenCockpitIfMatch
 } from './tractorLiveMap.js';
 import { renderTractorWorkOrdersSection, bindWorkOrdersEvents, refreshWorkOrdersTractorDropdown } from './tractorWorkOrders.js';
 import { renderTractorBrandsHubSection, bindBrandsHubEvents } from './tractorBrandsHub.js';
@@ -114,6 +115,7 @@ export async function initTractorsTab(currentUser, userData) {
     setupSubTabsNavigation();
     await loadUserFieldsForTractors(currentUser);
     await refreshCloudStatusAndRender(currentUser, userData);
+    listenToLiveJurgisGpsTractors(currentUser);
 
     bindWorkOrdersEvents(currentUser, userData, () => cachedUserFields, () => cachedDeereState, (newRate) => {
         setLiveTractorVraRate(newRate);
@@ -226,7 +228,54 @@ async function refreshCloudStatusAndRender(currentUser, userData) {
     refreshWorkOrdersTractorDropdown(cachedDeereState.machines || []);
 
     if (brandsBox) {
-        brandsBox.innerHTML = renderTractorBrandsHubSection(cachedDeereState, cachedUserFields);
+        brandsBox.innerHTML = renderTractorBrandsHubSection(cachedDeereState, cachedUserFields, userData);
         bindBrandsHubEvents(currentUser, cachedDeereState, cachedUserFields, () => refreshCloudStatusAndRender(currentUser, userData));
     }
+}
+
+let unsubscribeLiveGpsTractors = null;
+
+function listenToLiveJurgisGpsTractors(currentUser) {
+    if (!currentUser) return;
+    if (unsubscribeLiveGpsTractors) unsubscribeLiveGpsTractors();
+
+    unsubscribeLiveGpsTractors = db.collection("user_smart_devices")
+        .where("userId", "==", currentUser.uid)
+        .where("type", "==", "jurgis_tractor")
+        .onSnapshot(snap => {
+            const liveGpsMachines = [];
+            snap.forEach(doc => {
+                const d = doc.data();
+                const tel = d.telemetry || {};
+                liveGpsMachines.push({
+                    id: d.id,
+                    imei: d.imei,
+                    isJurgisGps: true,
+                    name: d.name || "Belarus MTZ",
+                    vin: `IMEI: ${d.imei}`,
+                    make: "JurgisAgro GPS",
+                    model: d.model || "Belarus MTZ-82.1",
+                    category: d.category || "Tractor",
+                    isConnected: true,
+                    isWorking: !!tel.isWorking,
+                    engineHours: Number(tel.engineHours || 0).toFixed(1),
+                    distanceKm: Number(tel.distanceKm || 0).toFixed(1),
+                    speedKmh: Number(tel.speedKmh || 0),
+                    rpm: Number(tel.rpm || 0),
+                    batteryVolts: Number(tel.batteryVolts || 12.6),
+                    location: tel.location || null
+                });
+            });
+
+            const nonGps = (cachedDeereState.machines || []).filter(m => !m.isJurgisGps);
+            cachedDeereState.machines = [...nonGps, ...liveGpsMachines];
+
+            const fleetBox = document.getElementById('fleet-cards-dynamic-box');
+            if (fleetBox && document.getElementById('tractor-cockpit-bottom-sheet')?.classList.contains('hidden')) {
+                fleetBox.innerHTML = renderTractorFleetCardsSection(cachedDeereState.machines, cachedUserFields);
+                bindFleetCardsEvents(cachedUserFields, cachedDeereState.machines);
+            }
+
+            liveUpdateOpenCockpitIfMatch(cachedDeereState.machines);
+        });
 }

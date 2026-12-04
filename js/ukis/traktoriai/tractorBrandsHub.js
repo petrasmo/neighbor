@@ -3,8 +3,12 @@ import { showBottomToast, showDialog } from '../../core/ui.js';
 
 let phoneBeaconInterval = null;
 let activeBeaconImei = null;
+let cachedAdminUsers = [];
 
-export function renderTractorBrandsHubSection(deereState, userFields) {
+export function renderTractorBrandsHubSection(deereState, userFields, userData = null) {
+    const currentEmail = window.firebase?.auth?.()?.currentUser?.email || userData?.email || '';
+    const isAdmin = userData?.role === 'admin' || currentEmail === 'petrasmo@gmail.com';
+
     const isDeereConnected = deereState?.isConnected && !deereState?.needsOrgConnection;
     const orgName = deereState?.organization?.name || "JurgisAgro";
     const orgId = deereState?.organization?.id || "10592620";
@@ -20,18 +24,39 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
     const fullConnUrl = rawConnUrl.includes('?') ? `${rawConnUrl}&redirect_uri=${returnUri}` : `${rawConnUrl}?redirect_uri=${returnUri}`;
 
     const jurgisTractors = (deereState?.machines || []).filter(m => m.isJurgisGps);
+    const pendingTractors = jurgisTractors.filter(t => t.deliveryConfirmed === false);
+
+    // Ūkininkui rodomas 1 paspaudimo patvirtinimas, kai gauna trekerį paštu!
+    const pendingDeliveryBannerHtml = pendingTractors.map(t => `
+        <div class="p-4 bg-green-500/15 border-2 border-green-500 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-lg">
+            <div class="space-y-1">
+                <span class="px-2 py-0.5 rounded bg-green-500 text-slate-950 font-black text-[10px] uppercase">📦 Jums atsiųstas JurgisAgro GPS trekeris!</span>
+                <strong class="block text-sm font-bold" style="color: var(--text-main);">🚜 ${t.name} (${t.model}) • IMEI: ${t.imei}</strong>
+                <p class="text-[11px] text-slate-300">Viskas jau sukonfigūruota! Prijunkite 2 laidus prie akumuliatoriaus (arba 3 su degimu) ir paspauskite patvirtinimą.</p>
+            </div>
+            <button type="button" data-confirm-delivery="${t.id}" style="background-color: #2E7D32; color: #FFFFFF;" class="btn-confirm-gps-delivery h-11 px-5 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition shrink-0">
+                ✅ Gavau trekerį ir prijungiau!
+            </button>
+        </div>
+    `).join('');
 
     const jurgisListHtml = jurgisTractors.length === 0
-        ? `<div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder text-xs text-slate-400">Dar nepridėtas nė vienas JurgisAgro GPS trekeris. Paspauskite mygtuką dešinėje ir pridėkite savo „Belarus“, „Zetor“ ar kitą traktorių!</div>`
+        ? `<div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder text-xs text-slate-400">Dar nepridėtas nė vienas JurgisAgro GPS trekeris. Užsisakykite paruoštą komplektą arba prijunkite savo trekerį!</div>`
         : jurgisTractors.map(t => {
             const isBeaconing = activeBeaconImei === t.imei;
+            const statusPill = t.deliveryConfirmed === false
+                ? `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/40 text-[10px] font-bold">📦 Laukiama gavimo</span>`
+                : `<span class="px-2 py-0.5 rounded bg-green-500/20 text-green-400 border border-green-500/40 text-[10px] font-bold">🟢 Aktyvuota</span>`;
             return `
                 <div class="p-3.5 bg-tractorBg rounded-xl border ${isBeaconing ? 'border-green-500' : 'border-tractorBorder'} flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div class="flex items-center gap-2.5">
                         <span class="text-2xl">${t.category === 'Combine' ? '🌾' : '🚜'}</span>
                         <div>
-                            <strong class="font-bold text-sm block" style="color: var(--text-main);">${t.name} (${t.model})</strong>
-                            <span class="font-mono text-[11px] text-green-400">IMEI / ID: ${t.imei} • Moto-val.: ${t.engineHours} h ${t.location ? `• 📍 ${t.location.lat.toFixed(5)}, ${t.location.lng.toFixed(5)}` : '• Laukiama pirmo GPS signalo'}</span>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <strong class="font-bold text-sm" style="color: var(--text-main);">${t.name} (${t.model})</strong>
+                                ${statusPill}
+                            </div>
+                            <span class="font-mono text-[11px] text-green-400">IMEI: ${t.imei} • Moto-val.: ${t.engineHours} h ${t.location ? `• 📍 ${t.location.lat.toFixed(5)}, ${t.location.lng.toFixed(5)}` : '• Laukiama 1-o GPS signalo'}</span>
                         </div>
                     </div>
                     <div class="flex items-center gap-2">
@@ -76,15 +101,9 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                             <a href="${fullConnUrl}" target="_blank" class="h-10 px-3.5 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition" style="color: var(--text-main);">
                                 <span>🔗</span> <span>Organizacijos leidimai</span>
                             </a>
-                            ${deereState?.isConnected ? `
-                                <button type="button" id="btn-hub-disconnect-deere" class="h-10 px-3.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5">
-                                    <span>🔌</span> <span>Atjungti</span>
-                                </button>` : ''}
+                            ${deereState?.isConnected ? `<button type="button" id="btn-hub-disconnect-deere" class="h-10 px-3.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5"><span>🔌</span> <span>Atjungti</span></button>` : ''}
                         </div>
-                        ${isDeereConnected ? `
-                            <button type="button" id="btn-hub-push-fields-deere" class="w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-2">
-                                <span>📡</span> <span>Sinchronizuoti JurgisAgro laukus į John Deere (${userFields.length} vnt.)</span>
-                            </button>` : ''}
+                        ${isDeereConnected ? `<button type="button" id="btn-hub-push-fields-deere" class="w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-2"><span>📡</span> <span>Sinchronizuoti JurgisAgro laukus į John Deere (${userFields.length} vnt.)</span></button>` : ''}
                     </div>
                 </div>
 
@@ -115,15 +134,9 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                             <button type="button" id="btn-hub-connect-claas" class="flex-1 h-10 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-1.5">
                                 <span>🟢</span> <span>${isClaasConnected ? 'Atnaujinti CLAAS Connect' : 'Prijungti CLAAS Connect'}</span>
                             </button>
-                            ${isClaasConnected ? `
-                                <button type="button" id="btn-hub-disconnect-claas" class="h-10 px-3.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5">
-                                    <span>🔌</span> <span>Atjungti</span>
-                                </button>` : ''}
+                            ${isClaasConnected ? `<button type="button" id="btn-hub-disconnect-claas" class="h-10 px-3.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5"><span>🔌</span> <span>Atjungti</span></button>` : ''}
                         </div>
-                        ${isClaasConnected ? `
-                            <button type="button" id="btn-hub-push-fields-claas" class="w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-2">
-                                <span>📡</span> <span>Sinchronizuoti JurgisAgro laukus į CLAAS Connect (${userFields.length} vnt.)</span>
-                            </button>` : ''}
+                        ${isClaasConnected ? `<button type="button" id="btn-hub-push-fields-claas" class="w-full h-10 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center gap-2"><span>📡</span> <span>Sinchronizuoti JurgisAgro laukus į CLAAS Connect (${userFields.length} vnt.)</span></button>` : ''}
                     </div>
                 </div>
 
@@ -176,56 +189,201 @@ export function renderTractorBrandsHubSection(deereState, userFields) {
                         <div>
                             <div class="flex items-center gap-2 flex-wrap">
                                 <h3 class="font-oswald text-lg font-bold uppercase" style="color: var(--text-main);">5. JurgisAgro Universalus GPS & Telemetrija (Belarus • MTZ • Zetor • Teltonika 4G)</h3>
-                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-green-500/20 text-green-400 border border-green-500/40">🟢 Veikia su Teltonika FMC920 ir Telefonu</span>
+                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-green-500/20 text-green-400 border border-green-500/40">🟢 Nuosavas gps.jurgisagro.com serveris</span>
                             </div>
-                            <p class="text-xs text-slate-300 mt-1">Prijunkite lietuvišką <strong>Teltonika FMC920</strong> 4G GPS trekerį (arba išmanųjį telefoną kabinoje) prie bet kurio <strong>Belarus (MTZ)</strong> ar kito traktoriaus – matysite gyvą vietą žemėlapyje, greitį, akumuliatoriaus įtampą (V) ir tikras moto-valandas!</p>
+                            <p class="text-xs text-slate-300 mt-1">Prijunkite <strong>Teltonika FMC920</strong> 4G GPS trekerį prie bet kurio traktoriaus – matysite gyvą vietą žemėlapyje, greitį, akumuliatoriaus įtampą (V) ir moto-valandas!</p>
                         </div>
                     </div>
-                    <button type="button" id="btn-open-jurgis-gps-modal" style="background-color: #2E7D32; color: #FFFFFF;" class="h-11 px-5 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer transition shrink-0 flex items-center gap-2">
-                        <span>➕</span> <span>Pridėti Traktorių (GPS Trekerį)</span>
-                    </button>
+
+                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                        ${isAdmin ? `
+                            <button type="button" id="btn-open-admin-assign-gps" class="h-11 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer transition flex items-center gap-1.5">
+                                <span>👑</span> <span>Admin: Paruošti Ūkininkui</span>
+                            </button>
+                        ` : ''}
+                        <button type="button" id="btn-open-jurgis-gps-modal" style="background-color: #2E7D32; color: #FFFFFF;" class="h-11 px-5 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer transition flex items-center gap-2">
+                            <span>➕</span> <span>Pridėti Traktorių</span>
+                        </button>
+                    </div>
                 </div>
+
+                ${pendingDeliveryBannerHtml}
                 <div class="space-y-2">${jurgisListHtml}</div>
+
                 <div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
-                    <span>🔗 <strong>Serverio Webhook adresas (Teltonika / Flespi / Traccar):</strong></span>
-                    <code class="font-mono text-green-400 bg-tractorSurface px-2.5 py-1 rounded border border-tractorBorder select-all">https://us-central1-neighborpm-b9968.cloudfunctions.net/jurgisGpsWebhook</code>
+                    <span>🛰️ <strong>Oficialus JurgisAgro GPS Serveris (Teltonika 4G TCP):</strong></span>
+                    <code class="font-mono text-green-400 bg-tractorSurface px-2.5 py-1 rounded border border-tractorBorder select-all">gps.jurgisagro.com : 5027 (TCP)</code>
                 </div>
             </div>
 
-            <!-- MODALAS: PRIDĖTI JURGISAGRO GPS TRAKTORIŲ -->
-            <div id="modal-add-jurgis-gps" class="fixed inset-0 bg-black/80 z-[10005] hidden flex items-center justify-center p-4 backdrop-blur-sm">
-                <div class="bg-tractorSurface border-2 border-tractorPrimary rounded-3xl p-6 max-w-md w-full space-y-4 shadow-2xl text-xs">
-                    <div class="flex items-center justify-between border-b border-tractorBorder pb-3">
+            <!-- BOTTOM SHEET #1: ŪKININKUI PRIDĖTI SAVO / UŽSISAKYTI KOMPLEKTĄ -->
+            <div id="modal-add-jurgis-gps" class="fixed inset-0 bg-black/80 z-[10005] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm">
+                <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-tractorPrimary rounded-t-3xl rounded-b-none max-w-xl w-full shadow-2xl relative text-xs" style="max-height: 92dvh; display: flex; flex-direction: column; overflow: hidden;">
+                    <div class="shrink-0 flex items-center justify-between border-b border-tractorBorder px-5 sm:px-6 pt-4 pb-3">
                         <div class="flex items-center gap-2">
                             <span class="text-2xl">🚜</span>
                             <h3 class="font-oswald text-lg font-bold uppercase" style="color: var(--text-main);">Prijungti Traktorių (JurgisAgro GPS)</h3>
                         </div>
-                        <button type="button" id="btn-close-jurgis-gps-modal" class="text-slate-400 hover:text-white text-2xl font-bold cursor-pointer">&times;</button>
+                        <button type="button" id="btn-close-jurgis-gps-modal" class="text-slate-400 hover:text-white text-2xl font-bold cursor-pointer leading-none p-1">&times;</button>
                     </div>
-                    <form id="form-add-jurgis-gps" class="space-y-3">
-                        <div class="space-y-1">
-                            <label class="font-bold uppercase text-slate-300 block">Traktoriaus pavadinimas ūkyje *</label>
-                            <input id="jgps-name" type="text" required value="Belarus MTZ-82.1" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
-                        </div>
-                        <div class="grid grid-cols-2 gap-2.5">
+
+                    <form id="form-add-jurgis-gps" style="display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden;">
+                        <div class="px-5 sm:px-6 py-4 space-y-3" style="flex: 1 1 auto; overflow-y: auto;">
                             <div class="space-y-1">
-                                <label class="font-bold uppercase text-slate-300 block">Modelis ir Galia</label>
-                                <input id="jgps-model" type="text" value="MTZ-82.1 (82 AG)" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 outline-none" style="color: var(--text-main);">
+                                <label class="font-bold uppercase text-slate-300 block">1. Kuriuo būdu jungiate GPS trekerį? *</label>
+                                <select id="jgps-sim-source" class="w-full h-11 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                                    <option value="jurgisagro">🟢 Noriu paruošto JurgisAgro komplekto (10 m. ryšys + visi tinklai)</option>
+                                    <option value="tele2">⚪ Jau turiu savo trekerį su SIM: Tele2 / Pildyk</option>
+                                    <option value="telia">⚪ Jau turiu savo trekerį su SIM: Telia / Ežys</option>
+                                    <option value="bite">⚪ Jau turiu savo trekerį su SIM: Bitė / Labas</option>
+                                </select>
                             </div>
-                            <div class="space-y-1">
-                                <label class="font-bold uppercase text-slate-300 block">Esamos Moto-valandos</label>
-                                <input id="jgps-hours" type="number" step="0.1" value="1420.0" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+
+                            <!-- A) JURGISAGRO PARUOŠTAS KOMPLEKTAS -->
+                            <div id="box-jgps-jurgis-easy" class="p-4 bg-green-500/10 border border-green-500/40 rounded-2xl space-y-2.5">
+                                <div class="flex items-start gap-2.5">
+                                    <span class="text-xl shrink-0">🌐</span>
+                                    <div class="space-y-1.5">
+                                        <label class="font-bold uppercase text-amber-400 block">1. Ūkininko paieška pagal el. paštą (įveskite bent 3 raides) *</label>
+                                        <input id="adm-gps-user-search" type="text" autocomplete="off" placeholder="🔍 Pvz.: jonas arba @gmail..." class="w-full h-10 bg-tractorBg border border-tractorBorder focus:border-amber-500 rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
+                                        <input id="adm-gps-selected-uid" type="hidden" value="">
+                                        <div id="adm-gps-selected-badge" class="hidden p-2.5 bg-green-500/15 border border-green-500/40 rounded-xl flex items-center justify-between gap-2 text-xs"></div>
+                                        <div id="adm-gps-search-results" class="hidden max-h-44 overflow-y-auto bg-tractorBg border border-tractorBorder rounded-xl divide-y divide-tractorBorder/50"></div>
+                                    </div>
+                                </div>
+                                <button type="button" onclick="window.openJurgisContactModal && window.openJurgisContactModal()" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-90 rounded-xl text-xs font-extrabold uppercase tracking-wider shadow cursor-pointer transition">🛒 Užsisakyti paruoštą JurgisAgro GPS komplektą ➔</button>
+                            </div>
+
+                            <!-- B) SAVARANKIŠKAS PAJUNGIMAS (DIY) -->
+                            <div id="box-jgps-diy-fields" class="hidden space-y-3">
+                                <div class="space-y-1">
+                                    <label class="font-bold uppercase text-slate-300 block">Traktoriaus pavadinimas ūkyje *</label>
+                                    <input id="jgps-name" type="text" value="Belarus MTZ-82.1" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
+                                </div>
+                                <div class="grid grid-cols-2 gap-2.5">
+                                    <div class="space-y-1">
+                                        <label class="font-bold uppercase text-slate-300 block">Modelis ir Galia</label>
+                                        <input id="jgps-model" type="text" value="MTZ-82.1 (82 AG)" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 outline-none" style="color: var(--text-main);">
+                                    </div>
+                                    <div class="space-y-1">
+                                        <label class="font-bold uppercase text-slate-300 block">Esamos Moto-valandos</label>
+                                        <input id="jgps-hours" type="number" step="0.1" value="300.0" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                    </div>
+                                </div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <div class="space-y-1">
+                                        <label class="font-bold uppercase text-green-400 block">Teltonika IMEI (15 skaitm.) *</label>
+                                        <input id="jgps-imei" type="text" placeholder="86669108..." class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                    </div>
+                                    <div class="space-y-1">
+                                        <label class="font-bold uppercase text-slate-300 block">Laidų pajungimas traktoriuje</label>
+                                        <select id="jgps-wiring-mode" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                                            <option value="2wire">⚡ 2 laidai (akumuliatorius • 12.8 V)</option>
+                                            <option value="3wire">🔑 3 laidai (su geltonu degimo)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="p-3.5 bg-amber-500/10 border border-amber-500/40 rounded-2xl space-y-2.5 text-[11px]" style="overflow: hidden;">
+                                    <strong class="text-amber-400 block uppercase">⚠️ Savarankiško paruošimo instrukcija (vieno operatoriaus SIM):</strong>
+                                    <ol class="list-decimal pl-4 space-y-1.5 text-slate-300 leading-relaxed">
+                                        <li>Įdėkite SIM į telefoną, <strong>išjunkite PIN kodą</strong>, aktyvuokite internetą ir įstatykite į FMC920 su <strong>Micro-SIM</strong> rėmeliu.</li>
+                                        <li>„Google Žinutėse“ prie šio numerio <strong>išjunkite RCS pokalbius</strong> (<em>⋮ ➔ Išsami informacija ➔ Siųsti tik SMS ir MMS</em>), kitaip Teltonika žinutės negaus!</li>
+                                        <li style="min-width: 0;">Iš savo telefono nusiųskite šią tikslią SMS (<strong>⚠️ privalomi 2 tarpai pradžioje ir mažoji s!</strong>):
+                                            <code id="jgps-diy-sms-code" style="display: block; width: 100%; max-width: 100%; box-sizing: border-box; white-space: pre-wrap; word-break: break-all; overflow-wrap: anywhere;" class="mt-1 p-2.5 bg-tractorBg border border-tractorBorder rounded-lg font-mono text-[10px] text-amber-300 select-all leading-relaxed"></code>
+                                            <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('jgps-diy-sms-code').textContent); this.textContent='✅ Nukopijuota!'; setTimeout(()=>this.textContent='📋 Kopijuoti SMS komandą', 2000);" class="mt-1.5 px-2.5 py-1 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg text-[10px] font-bold text-amber-300 cursor-pointer">📋 Kopijuoti SMS komandą</button>
+                                        </li>
+                                        <li>Gavę atsakymą <code>New value...</code>, nusiųskite perkrovimo SMS: <code class="px-1.5 py-0.5 bg-tractorBg rounded font-mono text-amber-300">&nbsp;&nbsp;cpureset</code> ir išneškite trekerį į lauką.</li>
+                                    </ol>
+                                </div>
                             </div>
                         </div>
-                        <div class="space-y-1">
-                            <label class="font-bold uppercase text-green-400 block">Teltonika FMC920 IMEI (arba unikalus ID) *</label>
-                            <input id="jgps-imei" type="text" required value="352093089451208" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
-                            <span class="text-[10px] text-slate-400 block">15 skaitmenų IMEI kodas, užrašytas ant Teltonika FMC920 korpuso.</span>
+
+                        <div id="box-jgps-diy-submit-footer" class="hidden shrink-0 px-5 sm:px-6 py-3.5 border-t border-tractorBorder bg-tractorSurface">
+                            <button type="submit" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition">💾 Išsaugoti Traktorių (Sukonfigūruosiu pats)</button>
                         </div>
-                        <button type="submit" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition">💾 Išsaugoti ir Aktyvuoti Traktorių</button>
                     </form>
                 </div>
             </div>
+
+            <!-- BOTTOM SHEET #2: 👑 ADMINO PANELĖ – PARUOŠTI IR PRISKIRTI TREKERĮ ŪKININKUI -->
+            ${isAdmin ? `
+            <div id="modal-admin-assign-gps" class="fixed inset-0 bg-black/80 z-[10006] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm">
+                <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-amber-500 rounded-t-3xl rounded-b-none max-w-xl w-full shadow-2xl relative text-xs" style="max-height: 92dvh; display: flex; flex-direction: column; overflow: hidden;">
+                    <div class="shrink-0 flex items-center justify-between border-b border-tractorBorder px-5 sm:px-6 pt-4 pb-3">
+                        <div class="flex items-center gap-2">
+                            <span class="text-2xl">👑</span>
+                            <h3 class="font-oswald text-lg font-bold uppercase text-amber-400">Admin: Paruošti & Priskirti Trekerį Ūkininkui</h3>
+                        </div>
+                        <button type="button" id="btn-close-admin-assign-gps" class="text-slate-400 hover:text-white text-2xl font-bold cursor-pointer leading-none p-1">&times;</button>
+                    </div>
+
+                    <form id="form-admin-assign-gps" style="display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden;">
+                        <div class="px-5 sm:px-6 py-4 space-y-3" style="flex: 1 1 auto; overflow-y: auto;">
+                            <div class="space-y-1.5">
+                                <label class="font-bold uppercase text-amber-400 block">1. Ūkininko paieška pagal el. paštą (įveskite bent 3 raides) *</label>
+                                <input id="adm-gps-user-search" type="text" autocomplete="off" placeholder="🔍 Pvz.: jonas arba @gmail..." class="w-full h-10 bg-tractorBg border border-tractorBorder focus:border-amber-500 rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
+                                <input id="adm-gps-selected-uid" type="hidden" value="">
+                                <div id="adm-gps-selected-badge" class="hidden p-2.5 bg-green-500/15 border border-green-500/40 rounded-xl flex items-center justify-between gap-2 text-xs"></div>
+                                <div id="adm-gps-search-results" class="hidden max-h-44 overflow-y-auto bg-tractorBg border border-tractorBorder rounded-xl divide-y divide-tractorBorder/50"></div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div class="space-y-1">
+                                    <label class="font-bold uppercase text-slate-300 block">2. Traktorius ūkyje *</label>
+                                    <input id="adm-gps-name" type="text" required value="Belarus MTZ-82.1" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
+                                </div>
+                                <div class="space-y-1">
+                                    <label class="font-bold uppercase text-slate-300 block">Modelis / Galia</label>
+                                    <input id="adm-gps-model" type="text" value="MTZ-82.1 (82 AG)" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 outline-none" style="color: var(--text-main);">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div class="space-y-1">
+                                    <label class="font-bold uppercase text-green-400 block">3. IMEI (15 sk.) *</label>
+                                    <input id="adm-gps-imei" type="text" required placeholder="86669108..." class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                </div>
+                                <div class="space-y-1">
+                                    <label class="font-bold uppercase text-amber-400 block">4. SIM numeris *</label>
+                                    <input id="adm-gps-phone" type="tel" required placeholder="+3706..." class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                </div>
+                                <div class="space-y-1">
+                                    <label class="font-bold uppercase text-slate-300 block">Moto-val.</label>
+                                    <input id="adm-gps-hours" type="number" step="0.1" value="0.0" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div class="space-y-1">
+                                    <label class="font-bold uppercase text-slate-300 block">5. Įdėta SIM kortelė (APN)</label>
+                                    <select id="adm-gps-operator" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                                        <option value="jurgisagro_1nce">🟢 JurgisAgro 1NCE (iot.1nce.net • 10 m.)</option>
+                                        <option value="tele2">⚪ Tele2 / Pildyk (internet.tele2.lt)</option>
+                                        <option value="telia">⚪ Telia / Ežys (omnitel)</option>
+                                        <option value="bite">⚪ Bitė / Labas (banga)</option>
+                                    </select>
+                                </div>
+                                <div class="space-y-1">
+                                    <label class="font-bold uppercase text-slate-300 block">6. Laidų pajungimas</label>
+                                    <select id="adm-gps-wiring" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                                        <option value="2wire">⚡ 2 laidai (12.8 V riba)</option>
+                                        <option value="3wire">🔑 3 laidai (geltonas DI1)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <!-- ČIA PO PRISKYRIMO PARODOMA PARUOŠTA SMS KOMANDA PETRUI! -->
+                            <div id="adm-gps-result-box" class="hidden p-3.5 bg-green-500/10 border border-green-500/40 rounded-2xl space-y-2.5"></div>
+                        </div>
+
+                        <div class="shrink-0 px-5 sm:px-6 py-3.5 border-t border-tractorBorder bg-tractorSurface">
+                            <button type="submit" class="w-full h-11 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition">👑 Priskirti Ūkininkui ir Parodyti SMS Komandas</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+            ` : ''}
         </div>
     `;
 }
@@ -237,8 +395,7 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
             if (!currentUser) return;
             connectBtn.textContent = "⏳ Nukreipiama į John Deere...";
             try {
-                const origin = window.location.origin;
-                const res = await fetch(`https://us-central1-neighborpm-b9968.cloudfunctions.net/getJohnDeereAuthUrl?userId=${currentUser.uid}&origin=${encodeURIComponent(origin)}`);
+                const res = await fetch(`https://us-central1-neighborpm-b9968.cloudfunctions.net/getJohnDeereAuthUrl?userId=${currentUser.uid}&origin=${encodeURIComponent(window.location.origin)}`);
                 const data = await res.json();
                 if (data?.url) window.location.href = data.url;
             } catch (err) {
@@ -294,10 +451,7 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
                     body: JSON.stringify({ userId: currentUser.uid, origin: window.location.origin })
                 });
                 const data = await res.json();
-                if (data?.requiresRedirect && data.url) {
-                    window.location.href = data.url;
-                    return;
-                }
+                if (data?.requiresRedirect && data.url) { window.location.href = data.url; return; }
                 if (data?.success) {
                     showBottomToast("🟢 CLAAS Connect (CEMIS 1200) sėkmingai prijungtas!");
                     if (typeof onRefreshCallback === 'function') onRefreshCallback();
@@ -352,9 +506,63 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
         };
     });
 
+    // ŪKININKO PATVIRTINIMAS 1 MYGTUKU („Gavau trekerį!“)
+    document.querySelectorAll('.btn-confirm-gps-delivery').forEach(btn => {
+        btn.onclick = async () => {
+            if (!currentUser) return;
+            const docId = btn.getAttribute('data-confirm-delivery');
+            btn.textContent = "⏳ Aktyvuojama...";
+            try {
+                const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/confirmJurgisGpsDelivery", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ userId: currentUser.uid, docId })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    showBottomToast("🎉 Puiku! Jūsų JurgisAgro GPS trekeris sėkmingai patvirtintas!");
+                    if (typeof onRefreshCallback === 'function') onRefreshCallback();
+                } else {
+                    showBottomToast("Klaida: " + data.error, "error");
+                }
+            } catch (err) {
+                showBottomToast("Klaida: " + err.message, "error");
+            }
+        };
+    });
+
+    // BOTTOM SHEET #1: ŪKININKO SAVARANKIŠKAS / UŽSAKYMO MODALAS
     const gpsModal = document.getElementById('modal-add-jurgis-gps');
     document.getElementById('btn-open-jurgis-gps-modal')?.addEventListener('click', () => gpsModal?.classList.remove('hidden'));
     document.getElementById('btn-close-jurgis-gps-modal')?.addEventListener('click', () => gpsModal?.classList.add('hidden'));
+    gpsModal?.addEventListener('click', (e) => { if (e.target === gpsModal) gpsModal.classList.add('hidden'); });
+
+    const simSourceSel = document.getElementById('jgps-sim-source');
+    const wiringModeSel = document.getElementById('jgps-wiring-mode');
+    const updateJgpsModalModeUi = () => {
+        const src = simSourceSel?.value || 'jurgisagro';
+        const wire = wiringModeSel?.value || '2wire';
+        const isJurgis = src === 'jurgisagro';
+        document.getElementById('box-jgps-jurgis-easy')?.classList.toggle('hidden', !isJurgis);
+        document.getElementById('box-jgps-diy-fields')?.classList.toggle('hidden', isJurgis);
+        document.getElementById('box-jgps-diy-submit-footer')?.classList.toggle('hidden', isJurgis);
+
+        const imeiInp = document.getElementById('jgps-imei');
+        const nameInp = document.getElementById('jgps-name');
+        if (imeiInp) imeiInp.required = !isJurgis;
+        if (nameInp) nameInp.required = !isJurgis;
+
+        const apnMap = { tele2: 'internet.tele2.lt', telia: 'omnitel', bite: 'banga' };
+        const apn = apnMap[src] || 'internet.tele2.lt';
+        const ign = wire === '3wire' ? '101:1;50000:2;50170:2' : '101:4;104:12800;105:12600;50170:2';
+        const codeEl = document.getElementById('jgps-diy-sms-code');
+        if (codeEl) {
+            codeEl.textContent = `  setparam 2001:${apn};2004:gps.jurgisagro.com;2005:5027;2006:0;${ign};1000:2;10000:30;10005:30;10050:5;10055:5`;
+        }
+    };
+    simSourceSel?.addEventListener('change', updateJgpsModalModeUi);
+    wiringModeSel?.addEventListener('change', updateJgpsModalModeUi);
+    updateJgpsModalModeUi();
 
     document.getElementById('form-add-jurgis-gps')?.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -363,76 +571,168 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
         const model = document.getElementById('jgps-model')?.value.trim();
         const engineHours = parseFloat(document.getElementById('jgps-hours')?.value || '0');
         const imei = document.getElementById('jgps-imei')?.value.trim();
+        const srcVal = simSourceSel?.value || 'tele2';
+        const wiringMode = wiringModeSel?.value || '2wire';
 
         const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/registerJurgisGpsTracker", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ userId: currentUser.uid, name, model, engineHours, imei })
+            body: JSON.stringify({ userId: currentUser.uid, assignedByAdmin: false, name, model, engineHours, imei, simOperator: srcVal, wiringMode })
         });
         const data = await res.json();
         if (data.success) {
             gpsModal?.classList.add('hidden');
-            showBottomToast(`🚜 „${name}“ (IMEI: ${imei}) sėkmingai prijungtas!`);
+            showBottomToast(`🚜 „${name}“ (IMEI: ${imei}) išsaugotas! Nepamirškite nusiųsti SMS komandų į savo trekerį.`);
             if (typeof onRefreshCallback === 'function') onRefreshCallback();
         } else {
             showBottomToast("Klaida: " + data.error, "error");
         }
     });
 
-    document.querySelectorAll('.btn-delete-jurgis-tracker').forEach(btn => {
-        btn.onclick = () => {
-            const docId = btn.getAttribute('data-del-tracker');
-            showDialog("Pašalinti GPS trekerį?", "Ar tikrai norite pašalinti šį traktorių iš JurgisAgro GPS sąrašo?", "🗑️", async () => {
-                await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/deleteJurgisGpsTracker", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ userId: currentUser.uid, docId })
-                });
-                showBottomToast("🗑️ Traktorius pašalintas.");
-                if (typeof onRefreshCallback === 'function') onRefreshCallback();
-            }, true);
-        };
+    // BOTTOM SHEET #2: 👑 ADMINO PANELĖ (ŪKININKŲ SĄRAŠAS + SMS SUGENERAVIMAS)
+    const adminModal = document.getElementById('modal-admin-assign-gps');
+    const adminSearchInp = document.getElementById('adm-gps-user-search');
+    const adminSelectedUidInp = document.getElementById('adm-gps-selected-uid');
+    const adminSelectedBadge = document.getElementById('adm-gps-selected-badge');
+    const adminResultsBox = document.getElementById('adm-gps-search-results');
+    let adminSearchTimer = null;
+
+    const clearSelectedFarmer = () => {
+        if (adminSelectedUidInp) adminSelectedUidInp.value = '';
+        adminSelectedBadge?.classList.add('hidden');
+        if (adminSearchInp) {
+            adminSearchInp.classList.remove('hidden');
+            adminSearchInp.value = '';
+            adminSearchInp.focus();
+        }
+    };
+
+    document.getElementById('btn-open-admin-assign-gps')?.addEventListener('click', () => {
+        adminModal?.classList.remove('hidden');
+        document.getElementById('adm-gps-result-box')?.classList.add('hidden');
+        adminResultsBox?.classList.add('hidden');
+        if (!adminSelectedUidInp?.value) adminSearchInp?.focus();
     });
 
-    document.querySelectorAll('.btn-toggle-phone-beacon').forEach(btn => {
-        btn.onclick = () => {
-            const imei = btn.getAttribute('data-beacon-imei');
-            if (activeBeaconImei === imei) {
-                clearInterval(phoneBeaconInterval);
-                phoneBeaconInterval = null;
-                activeBeaconImei = null;
-                showBottomToast("⏹️ Telefono GPS siųstuvas sustabdytas.");
-                if (typeof onRefreshCallback === 'function') onRefreshCallback();
-                return;
-            }
-            if (!navigator.geolocation) {
-                showBottomToast("Jūsų naršyklė nepalaiko GPS.", "error");
-                return;
-            }
-            activeBeaconImei = imei;
-            showBottomToast(`📡 Telefonas tapo „${imei}“ GPS trekeriu! Siunčiamos gyvos koordinatės...`);
+    document.getElementById('btn-close-admin-assign-gps')?.addEventListener('click', () => adminModal?.classList.add('hidden'));
+    adminModal?.addEventListener('click', (e) => { if (e.target === adminModal) adminModal.classList.add('hidden'); });
 
-            const sendPing = () => {
-                navigator.geolocation.getCurrentPosition(async (pos) => {
-                    await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/jurgisGpsWebhook", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            imei: imei,
-                            lat: pos.coords.latitude,
-                            lng: pos.coords.longitude,
-                            speedKmh: pos.coords.speed ? pos.coords.speed * 3.6 : 8.5,
-                            heading: pos.coords.heading || 90,
-                            voltageV: 14.2,
-                            ignition: true
-                        })
-                    });
-                    if (typeof onRefreshCallback === 'function') onRefreshCallback();
+    adminSearchInp?.addEventListener('input', (e) => {
+        const q = e.target.value.trim();
+        if (adminSearchTimer) clearTimeout(adminSearchTimer);
+        if (q.length < 3) {
+            if (adminResultsBox) {
+                if (q.length > 0) {
+                    adminResultsBox.classList.remove('hidden');
+                    adminResultsBox.innerHTML = `<div class="p-2.5 text-[11px] text-slate-400">Įveskite bent 3 simbolius...</div>`;
+                } else {
+                    adminResultsBox.classList.add('hidden');
+                }
+            }
+            return;
+        }
+
+        adminSearchTimer = setTimeout(async () => {
+            if (!currentUser || !adminResultsBox) return;
+            adminResultsBox.classList.remove('hidden');
+            adminResultsBox.innerHTML = `<div class="p-2.5 text-[11px] text-slate-400">⏳ Ieškoma...</div>`;
+            try {
+                const res = await fetch(`https://us-central1-neighborpm-b9968.cloudfunctions.net/getAdminGpsUsers?userId=${currentUser.uid}&q=${encodeURIComponent(q)}`);
+                const data = await res.json();
+                const users = data?.users || [];
+                if (users.length === 0) {
+                    adminResultsBox.innerHTML = `<div class="p-2.5 text-[11px] text-amber-400">Pagal „${q}“ ūkininkų nerasta.</div>`;
+                    return;
+                }
+                adminResultsBox.innerHTML = users.map(u => `
+                    <button type="button" data-pick-uid="${u.uid}" data-pick-email="${u.email}" data-pick-name="${u.name}" class="btn-pick-adm-farmer w-full text-left p-2.5 hover:bg-tractorSurface transition cursor-pointer flex items-center justify-between gap-2">
+                        <div>
+                            <strong class="text-green-400 font-mono text-xs block">${u.email}</strong>
+                            <span class="text-[11px] text-slate-300">${u.name}${u.region ? ` • ${u.region}` : ''}</span>
+                        </div>
+                        <span class="text-[10px] font-bold text-amber-400">Pasirinkti ➔</span>
+                    </button>
+                `).join('');
+
+                adminResultsBox.querySelectorAll('.btn-pick-adm-farmer').forEach(btn => {
+                    btn.onclick = () => {
+                        const uid = btn.getAttribute('data-pick-uid');
+                        const email = btn.getAttribute('data-pick-email');
+                        const fname = btn.getAttribute('data-pick-name');
+                        if (adminSelectedUidInp) adminSelectedUidInp.value = uid;
+                        adminResultsBox.classList.add('hidden');
+                        adminSearchInp.classList.add('hidden');
+                        if (adminSelectedBadge) {
+                            adminSelectedBadge.classList.remove('hidden');
+                            adminSelectedBadge.innerHTML = `
+                                <div>
+                                    <span class="text-[10px] uppercase font-bold text-green-400 block">✅ Pasirinktas ūkininkas:</span>
+                                    <strong class="font-mono text-xs" style="color: var(--text-main);">${email}</strong> <span class="text-slate-300">(${fname})</span>
+                                </div>
+                                <button type="button" id="btn-adm-clear-farmer" class="px-2.5 py-1 bg-tractorBg border border-tractorBorder rounded-lg text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer">✕ Pakeisti</button>
+                            `;
+                            document.getElementById('btn-adm-clear-farmer')?.addEventListener('click', clearSelectedFarmer);
+                        }
+                    };
                 });
-            };
-            sendPing();
-            if (phoneBeaconInterval) clearInterval(phoneBeaconInterval);
-            phoneBeaconInterval = setInterval(sendPing, 6000);
-        };
+            } catch (err) {
+                adminResultsBox.innerHTML = `<div class="p-2.5 text-[11px] text-red-400">Paieškos klaida</div>`;
+            }
+        }, 250);
+    });
+
+    document.getElementById('form-admin-assign-gps')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!currentUser) return;
+        const targetUserId = adminSelectedUidInp?.value;
+        const name = document.getElementById('adm-gps-name')?.value.trim();
+        const model = document.getElementById('adm-gps-model')?.value.trim();
+        const imei = document.getElementById('adm-gps-imei')?.value.trim();
+        const simPhone = document.getElementById('adm-gps-phone')?.value.trim();
+        const engineHours = parseFloat(document.getElementById('adm-gps-hours')?.value || '0');
+        const simOperator = document.getElementById('adm-gps-operator')?.value || 'jurgisagro_1nce';
+        const wiringMode = document.getElementById('adm-gps-wiring')?.value || '2wire';
+
+        if (!targetUserId) { showBottomToast("Pirmiausia paieškoje įveskite bent 3 raides ir pasirinkite ūkininką!", "warning"); return; }
+
+        const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/registerJurgisGpsTracker", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: currentUser.uid, targetUserId, assignedByAdmin: true, name, model, engineHours, imei, simPhone, simOperator, wiringMode })
+        });
+        const data = await res.json();
+        if (data.success && data.tracker) {
+            const tr = data.tracker;
+            const phone = tr.simPhoneFormatted || simPhone;
+            const smsHref = `sms:${phone}?body=${encodeURIComponent(tr.smsCommand)}`;
+            const rstHref = `sms:${phone}?body=${encodeURIComponent(tr.resetCommand)}`;
+            const resBox = document.getElementById('adm-gps-result-box');
+            if (resBox) {
+                resBox.classList.remove('hidden');
+                resBox.innerHTML = `
+                    <strong class="text-green-400 block">✅ Trekeris (IMEI: ${tr.imei}) priskirtas ūkininkui!</strong>
+                    <div class="space-y-1">
+                        <span class="text-slate-300 font-bold block">1. Nusiųsk iš savo telefono į ${phone}:</span>
+                        <code id="adm-out-sms" style="display:block;width:100%;box-sizing:border-box;white-space:pre-wrap;word-break:break-all;overflow-wrap:anywhere;" class="p-2 bg-tractorBg border border-tractorBorder rounded-lg font-mono text-[10px] text-amber-300 select-all">${tr.smsCommand}</code>
+                        <div class="flex gap-2 pt-1">
+                            <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('adm-out-sms').textContent); this.textContent='✅ Nukopijuota!';" class="px-3 py-1.5 bg-tractorSurface border border-tractorBorder rounded-lg font-bold text-amber-300 cursor-pointer">📋 Kopijuoti</button>
+                            <a href="${smsHref}" class="px-3 py-1.5 bg-green-600 text-white rounded-lg font-bold no-underline">📱 Atidaryti telefono SMS</a>
+                        </div>
+                    </div>
+                    <div class="space-y-1 pt-2 border-t border-green-500/30">
+                        <span class="text-slate-300 font-bold block">2. Gavus „New value...“, nusiųsk perkrovimą:</span>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <code class="px-2 py-1 bg-tractorBg border border-tractorBorder rounded font-mono text-amber-300 select-all">${tr.resetCommand}</code>
+                            <button type="button" onclick="navigator.clipboard.writeText('  cpureset'); this.textContent='✅ Nukopijuota!';" class="px-2.5 py-1 bg-tractorSurface border border-tractorBorder rounded-lg font-bold text-amber-300 cursor-pointer">📋 Kopijuoti</button>
+                            <a href="${rstHref}" class="px-2.5 py-1 bg-sky-600 text-white rounded-lg font-bold no-underline">📱 Siųsti cpureset</a>
+                        </div>
+                    </div>
+                `;
+            }
+            showBottomToast(`👑 Trekeris priskirtas! Nusiųsk parodytas SMS iš savo telefono.`);
+            if (typeof onRefreshCallback === 'function') onRefreshCallback();
+        } else {
+            showBottomToast("Klaida: " + (data.error || "Nepavyko"), "error");
+        }
     });
 }

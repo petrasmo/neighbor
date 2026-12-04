@@ -1,4 +1,44 @@
-// functions/jurgisGpsSync.js
+// functions/traktoriai/jurgisGpsSync.js
+
+const JURGIS_GPS_DOMAIN = "gps.jurgisagro.com";
+const JURGIS_GPS_PORT = 5027;
+
+const OPERATOR_APN_MAP = {
+  jurgisagro_1nce: "iot.1nce.net",
+  tele2: "internet.tele2.lt",
+  telia: "omnitel",
+  bite: "banga",
+};
+
+function normalizeLtPhone(raw) {
+  let digits = String(raw || "").replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  if ((digits.startsWith("86") || digits.startsWith("06")) && digits.length === 9) {
+    digits = "370" + digits.slice(1);
+  } else if (digits.startsWith("6") && digits.length === 8) {
+    digits = "370" + digits;
+  }
+  return digits;
+}
+
+function buildTeltonikaSmsCommands({ simOperator = "jurgisagro_1nce", wiringMode = "2wire" }) {
+  const apn = OPERATOR_APN_MAP[simOperator] || "iot.1nce.net";
+  const ignParams =
+    wiringMode === "3wire"
+      ? "101:1;50000:2;50170:2"
+      : "101:4;104:12800;105:12600;50170:2";
+
+  // 1NCE 10-ies metų taupus režimas (stovint kas 10 min, važiuojant kas 15 s) vs įprastas (30s / 5s)
+  const timingParams =
+    simOperator === "jurgisagro_1nce"
+      ? "10000:600;10005:600;10050:15;10055:15"
+      : "10000:30;10005:30;10050:5;10055:5";
+
+  return {
+    smsCommand: `  setparam 2001:${apn};2004:${JURGIS_GPS_DOMAIN};2005:${JURGIS_GPS_PORT};2006:0;${ignParams};1000:2;${timingParams}`,
+    resetCommand: "  cpureset",
+  };
+}
 
 function calcStepMeters(lat1, lon1, lat2, lon2) {
   const R = 6371000;
@@ -10,10 +50,6 @@ function calcStepMeters(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-/**
- * Įrašo judančio traktoriaus tašką į nemokamą Firebase Storage JSON failą (tractor_tracks/{imei}/{YYYY-MM}.json)
- * ir išvalo smulkius taškus iš senesnių nei 90 dienų failų (palikdamas tik dienos suvestines!)
- */
 async function appendTrackPointToStorage(admin, imei, { nowMs, lat, lng, speedKmh, stepDistKm, stepHours }) {
   try {
     const bucket = admin.storage().bucket();
@@ -23,13 +59,12 @@ async function appendTrackPointToStorage(admin, imei, { nowMs, lat, lng, speedKm
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-    }); // YYYY-MM-DD
-    const monthStr = todayStr.slice(0, 7); // YYYY-MM
+    });
+    const monthStr = todayStr.slice(0, 7);
     const filePath = `tractor_tracks/${imei}/${monthStr}.json`;
     const file = bucket.file(filePath);
 
     let monthData = { imei, month: monthStr, daysSummary: {}, points: [] };
-
     const [exists] = await file.exists();
     if (exists) {
       try {
@@ -42,7 +77,6 @@ async function appendTrackPointToStorage(admin, imei, { nowMs, lat, lng, speedKm
     if (!monthData.daysSummary) monthData.daysSummary = {};
     if (!Array.isArray(monthData.points)) monthData.points = [];
 
-    // 1. Atnaujiname dienos suvestinę (ji lieka visam laikui net ir po 90 dienų!)
     if (!monthData.daysSummary[todayStr]) {
       monthData.daysSummary[todayStr] = { distanceKm: 0, engineHours: 0, pointsCount: 0 };
     }
@@ -51,7 +85,6 @@ async function appendTrackPointToStorage(admin, imei, { nowMs, lat, lng, speedKm
     daySum.engineHours = parseFloat((Number(daySum.engineHours || 0) + stepHours).toFixed(3));
     daySum.pointsCount = Number(daySum.pointsCount || 0) + 1;
 
-    // 2. Pridedame kompaktišką GPS tašką: [timestampSec, lat, lng, speedKmh] (~25 baitai)
     monthData.points.push([
       Math.floor(nowMs / 1000),
       Number(lat.toFixed(6)),
@@ -59,19 +92,11 @@ async function appendTrackPointToStorage(admin, imei, { nowMs, lat, lng, speedKm
       Number(speedKmh.toFixed(1)),
     ]);
 
-    // Apsauga: vieno mėnesio faile laikome iki 25 000 taškų (~0.7 MB)
-    if (monthData.points.length > 25000) {
-      monthData.points = monthData.points.slice(-25000);
-    }
-
+    if (monthData.points.length > 25000) monthData.points = monthData.points.slice(-25000);
     monthData.updatedAt = dt.toISOString();
 
-    await file.save(JSON.stringify(monthData), {
-      contentType: "application/json",
-      resumable: false,
-    });
+    await file.save(JSON.stringify(monthData), { contentType: "application/json", resumable: false });
 
-    // 3. Kartą per parą (kai sukuriamas pirmas dienos taškas) patikriname ir išvalome >90 d. senumo smulkius taškus
     if (daySum.pointsCount === 1) {
       cleanupOldTracksInStorage(bucket, imei, nowMs).catch(() => {});
     }
@@ -82,46 +107,100 @@ async function appendTrackPointToStorage(admin, imei, { nowMs, lat, lng, speedKm
 
 async function cleanupOldTracksInStorage(bucket, imei, nowMs) {
   const cutoffDate = new Date(nowMs - 90 * 24 * 3600 * 1000);
-  const cutoffMonthStr = cutoffDate.toISOString().slice(0, 7); // YYYY-MM
-
+  const cutoffMonthStr = cutoffDate.toISOString().slice(0, 7);
   const [files] = await bucket.getFiles({ prefix: `tractor_tracks/${imei}/` });
   for (const f of files) {
-    const fileName = f.name.split("/").pop().replace(".json", ""); // YYYY-MM
+    const fileName = f.name.split("/").pop().replace(".json", "");
     if (fileName < cutoffMonthStr) {
       try {
         const [content] = await f.download();
         const parsed = JSON.parse(content.toString("utf-8"));
-        // Jei faile dar yra smulkių points – juos išvalome, bet paliekame daysSummary (km ir moto-valandas)!
         if (parsed && Array.isArray(parsed.points) && parsed.points.length > 0) {
           parsed.points = [];
           parsed.trimmedAfter90Days = true;
           await f.save(JSON.stringify(parsed), { contentType: "application/json", resumable: false });
-          console.log(`🧹 [90 d. Valymas] Išvalyti smulkūs taškai iš ${f.name}, dienos suvestinės paliktos.`);
         }
       } catch (e) {}
     }
   }
 }
 
-/**
- * Užregistruoja naują JurgisAgro GPS trekerį (pvz. Belarus MTZ-82.1 su IMEI kodu)
- */
+async function getAdminGpsUsersList(db, adminUserId, searchQuery = "") {
+  if (!adminUserId) throw new Error("Trūksta adminUserId.");
+  const q = String(searchQuery || "").trim().toLowerCase();
+  if (q.length < 3) return [];
+
+  const adminDoc = await db.collection("users").doc(adminUserId).get();
+  const aData = adminDoc.exists ? adminDoc.data() : {};
+  if (aData.role !== "admin" && aData.email !== "petrasmo@gmail.com") {
+    throw new Error("Prieiga tik administratoriams.");
+  }
+
+  const snap = await db.collection("users").get();
+  const list = [];
+  snap.forEach((doc) => {
+    const u = doc.data();
+    const email = String(u.email || "");
+    const name = String(u.name || "Ūkininkas");
+    if (email.toLowerCase().includes(q) || name.toLowerCase().includes(q)) {
+      list.push({
+        uid: doc.id,
+        name,
+        email,
+        phone: u.phone || "",
+        region: u.garageRegion || "",
+      });
+    }
+  });
+
+  list.sort((a, b) => a.email.localeCompare(b.email));
+  return list.slice(0, 15);
+}
+
 async function registerJurgisGpsTracker(db, admin, body) {
-  const { userId, name, model, category, imei, engineHours } = body || {};
-  if (!userId || !imei || !name) {
-    throw new Error("Nurodykite traktoriaus pavadinimą ir trekerio IMEI / ID kodą.");
+  const {
+    userId,
+    targetUserId,
+    assignedByAdmin = false,
+    name,
+    model,
+    category,
+    imei,
+    engineHours,
+    simPhone,
+    simOperator = "jurgisagro_1nce",
+    wiringMode = "2wire",
+  } = body || {};
+
+  const ownerUid = assignedByAdmin && targetUserId ? targetUserId : userId;
+  if (!ownerUid || !imei || !name) {
+    throw new Error("Nurodykite ūkininką, traktoriaus pavadinimą ir trekerio IMEI kodą.");
+  }
+
+  if (assignedByAdmin) {
+    const adminDoc = await db.collection("users").doc(userId).get();
+    const aData = adminDoc.exists ? adminDoc.data() : {};
+    if (aData.role !== "admin" && aData.email !== "petrasmo@gmail.com") {
+      throw new Error("Priskirti trekerius kitiems ūkininkams gali tik administratorius.");
+    }
   }
 
   const cleanImei = String(imei).trim().replace(/[^a-zA-Z0-9_-]/g, "");
+  const cleanPhone = normalizeLtPhone(simPhone);
   const docId = `jurgisgps_${cleanImei}`;
   const isComb = category === "combine";
 
   const payload = {
     id: docId,
-    userId: userId,
+    userId: ownerUid,
     type: "jurgis_tractor",
     brand: "jurgis_gps",
     imei: cleanImei,
+    assignedByAdmin: !!assignedByAdmin,
+    deliveryConfirmed: assignedByAdmin ? false : true,
+    wiringMode,
+    simPhone: cleanPhone || null,
+    simOperator,
     name: String(name).trim(),
     model: String(model || (isComb ? "Javų kombainas" : "Belarus MTZ-82.1 (82 AG)")).trim(),
     category: isComb ? "Combine" : "Tractor",
@@ -143,12 +222,30 @@ async function registerJurgisGpsTracker(db, admin, body) {
   };
 
   await db.collection("user_smart_devices").doc(docId).set(payload, { merge: true });
-  return payload;
+
+  const cmds = buildTeltonikaSmsCommands({ simOperator, wiringMode });
+  return {
+    ...payload,
+    ...cmds,
+    simPhoneFormatted: cleanPhone ? `+${cleanPhone}` : "",
+  };
 }
 
-/**
- * Pašalina JurgisAgro GPS trekerį
- */
+async function confirmJurgisGpsDelivery(db, admin, userId, docId) {
+  if (!userId || !docId) throw new Error("Trūksta duomenų.");
+  const ref = db.collection("user_smart_devices").doc(docId);
+  const doc = await ref.get();
+  if (!doc.exists || doc.data().userId !== userId) {
+    throw new Error("Trekeris nerastas arba nepriklauso šiai paskyrai.");
+  }
+  await ref.update({
+    deliveryConfirmed: true,
+    confirmedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { confirmed: true };
+}
+
 async function deleteJurgisGpsTracker(db, userId, docId) {
   const ref = db.collection("user_smart_devices").doc(docId);
   const doc = await ref.get();
@@ -158,9 +255,6 @@ async function deleteJurgisGpsTracker(db, userId, docId) {
   return { deleted: true };
 }
 
-/**
- * Priima gyvus GPS taškus, taupo Firestore įrašymus stovint ir archyvuoja maršrutą į Firebase Storage!
- */
 async function handleJurgisGpsWebhook(db, admin, req) {
   const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
   const query = req.query || {};
@@ -173,24 +267,7 @@ async function handleJurgisGpsWebhook(db, admin, req) {
       .trim()
       .replace(/[^a-zA-Z0-9_-]/g, "");
 
-    const lat = Number(pkt.lat ?? pkt["position.latitude"] ?? pkt.position?.latitude ?? query.lat);
-    const lng = Number(pkt.lng ?? pkt.lon ?? pkt["position.longitude"] ?? pkt.position?.longitude ?? query.lon);
-
-    if (!imei || !Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
-      continue;
-    }
-
-    const speedKmh = Number(pkt.speedKmh ?? pkt["position.speed"] ?? pkt.position?.speed ?? query.speed ?? 0);
-    const heading = Number(pkt.heading ?? pkt["position.direction"] ?? pkt.position?.direction ?? query.bearing ?? 0);
-    const voltageV = Number(
-      pkt.voltageV ?? pkt["external.powersource.voltage"] ?? (pkt.battery ? pkt.battery : 14.1)
-    );
-    const ignition =
-      pkt.ignition !== undefined
-        ? !!pkt.ignition
-        : pkt["engine.ignition.status"] !== undefined
-        ? !!pkt["engine.ignition.status"]
-        : speedKmh > 0.5;
+    if (!imei) continue;
 
     const docId = `jurgisgps_${imei}`;
     const devRef = db.collection("user_smart_devices").doc(docId);
@@ -199,28 +276,71 @@ async function handleJurgisGpsWebhook(db, admin, req) {
 
     const prev = devDoc.data();
     const prevTel = prev.telemetry || {};
-    const prevTrail = prevTel.location?.trail || [];
+    const prevLoc = prevTel.location || null;
+
+    let rawLat = Number(pkt.lat ?? pkt["position.latitude"] ?? pkt.position?.latitude ?? query.lat);
+    let rawLng = Number(pkt.lng ?? pkt.lon ?? pkt["position.longitude"] ?? pkt.position?.longitude ?? query.lon);
+    const hasFreshGps = Number.isFinite(rawLat) && Number.isFinite(rawLng) && !(rawLat === 0 && rawLng === 0);
+
+    const lat = hasFreshGps ? rawLat : (prevLoc?.lat ?? null);
+    const lng = hasFreshGps ? rawLng : (prevLoc?.lng ?? null);
+
+    const speedKmh = hasFreshGps
+      ? Number(pkt.speedKmh ?? pkt["position.speed"] ?? pkt.position?.speed ?? query.speed ?? 0)
+      : 0;
+    const heading = hasFreshGps
+      ? Number(pkt.heading ?? pkt["position.direction"] ?? pkt.position?.direction ?? query.bearing ?? (prevLoc?.heading || 0))
+      : (prevLoc?.heading || 0);
+
+    const rawExtVolts = pkt.voltageV ?? pkt["external.powersource.voltage"];
+    const hasExtVolts = rawExtVolts !== undefined && rawExtVolts !== null;
+    const voltageV = hasExtVolts ? Number(rawExtVolts) : Number(prevTel.batteryVolts || 12.6);
+
+    const din1Off = pkt["din.1"] === false || pkt["din.1"] === 0 || pkt["din"] === 0;
+    const din1On = pkt["din.1"] === true || pkt["din.1"] === 1 || pkt["din"] === 1;
+    const powerCut = hasExtVolts && voltageV >= 0 && voltageV < 6.0;
+    const is2WireMode = prev.wiringMode === "2wire";
+
+    let ignition = !!prevTel.isWorking;
+    if (powerCut || din1Off) {
+      ignition = false;
+    } else if (din1On || pkt.ignition === true || pkt["engine.ignition.status"] === true || speedKmh > 0.5) {
+      ignition = true;
+    } else if (is2WireMode && hasExtVolts && voltageV >= 12.8) {
+      ignition = true;
+    } else if (is2WireMode && hasExtVolts && voltageV <= 12.55) {
+      ignition = false;
+    } else if (pkt.ignition === false || pkt["engine.ignition.status"] === false) {
+      ignition = false;
+    }
+
+    const prevTrail = prevLoc?.trail || [];
     const lastPt = prevTrail[prevTrail.length - 1];
 
-    const stepMeters = lastPt ? calcStepMeters(lastPt[0], lastPt[1], lat, lng) : 999;
-    const moved = stepMeters >= 3.0; // Pajudėjo bent 3 metrus
+    const stepMeters = (hasFreshGps && lastPt) ? calcStepMeters(lastPt[0], lastPt[1], lat, lng) : 0;
+    const moved = hasFreshGps && (!lastPt || stepMeters >= 3.0);
     const nowMs = Date.now();
     const prevMs = prev.lastIgnitionTimestampMs || nowMs;
     const elapsedMs = Math.max(0, nowMs - prevMs);
 
-    // 🌟 TAUPYMO FILTRAS: Jei traktorius stovi vietoje (<3m), degimas nepasikeitė ir nepraėjo 30 min. -> NERAŠOME į Firestore!
-    if (!moved && ignition === !!prevTel.isWorking && elapsedMs < 30 * 60 * 1000) {
-      continue;
-    }
-
-    const newTrail = moved ? [...prevTrail.slice(-34), [lat, lng]] : prevTrail;
-    if (newTrail.length === 0) newTrail.push([lat, lng]);
-
-    const stepHours = ignition && elapsedMs > 0 && elapsedMs < 15 * 60 * 1000 ? elapsedMs / 3600000 : 0;
+    const stepHours = ignition && elapsedMs > 0 && elapsedMs < 30 * 60 * 1000 ? elapsedMs / 3600000 : 0;
     const stepDistKm = moved && stepMeters < 5000 ? stepMeters / 1000 : 0;
 
     const newHours = parseFloat((Number(prevTel.engineHours || 0) + stepHours).toFixed(3));
     const newDistKm = parseFloat((Number(prevTel.distanceKm || 0) + stepDistKm).toFixed(2));
+
+    const newTrail = (moved && lat && lng) ? [...prevTrail.slice(-34), [lat, lng]] : prevTrail;
+    if (newTrail.length === 0 && lat && lng) newTrail.push([lat, lng]);
+
+    const updatedLocation = (lat && lng)
+      ? {
+          lat,
+          lng,
+          heading: Math.round(heading),
+          timestamp: new Date(nowMs).toISOString(),
+          trail: newTrail,
+        }
+      : prevLoc;
 
     await devRef.set(
       {
@@ -234,13 +354,7 @@ async function handleJurgisGpsWebhook(db, admin, req) {
           batteryVolts: parseFloat(voltageV.toFixed(1)),
           engineHours: newHours,
           distanceKm: newDistKm,
-          location: {
-            lat,
-            lng,
-            heading: Math.round(heading),
-            timestamp: new Date(nowMs).toISOString(),
-            trail: newTrail,
-          },
+          location: updatedLocation,
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         },
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -248,16 +362,8 @@ async function handleJurgisGpsWebhook(db, admin, req) {
       { merge: true }
     );
 
-    // 🌟 Jei traktorius pajudėjo -> įrašome tašką į nemokamą Firebase Storage mėnesio JSON archyvą!
-    if (moved) {
-      await appendTrackPointToStorage(admin, imei, {
-        nowMs,
-        lat,
-        lng,
-        speedKmh,
-        stepDistKm,
-        stepHours,
-      });
+    if (moved && lat && lng) {
+      await appendTrackPointToStorage(admin, imei, { nowMs, lat, lng, speedKmh, stepDistKm, stepHours });
     }
 
     updatedCount++;
@@ -266,9 +372,6 @@ async function handleJurgisGpsWebhook(db, admin, req) {
   return { success: true, updatedCount };
 }
 
-/**
- * Grąžina visus vartotojo JurgisAgro GPS traktorius tuo pačiu formatu kaip John Deere mašinas
- */
 async function getUserJurgisGpsMachines(db, userId) {
   if (!userId) return [];
   const snap = await db
@@ -285,12 +388,16 @@ async function getUserJurgisGpsMachines(db, userId) {
       id: d.id,
       imei: d.imei,
       isJurgisGps: true,
+      assignedByAdmin: !!d.assignedByAdmin,
+      deliveryConfirmed: d.deliveryConfirmed !== false,
+      wiringMode: d.wiringMode || "2wire",
       name: d.name || "Belarus MTZ",
       vin: `IMEI: ${d.imei}`,
       make: "JurgisAgro GPS",
       model: d.model || "Belarus MTZ-82.1",
       category: d.category || "Tractor",
       isConnected: true,
+      isWorking: !!tel.isWorking,
       engineHours: Number(tel.engineHours || 0).toFixed(1),
       distanceKm: Number(tel.distanceKm || 0).toFixed(1),
       speedKmh: Number(tel.speedKmh || 0),
@@ -303,7 +410,9 @@ async function getUserJurgisGpsMachines(db, userId) {
 }
 
 module.exports = {
+  getAdminGpsUsersList,
   registerJurgisGpsTracker,
+  confirmJurgisGpsDelivery,
   deleteJurgisGpsTracker,
   handleJurgisGpsWebhook,
   getUserJurgisGpsMachines,

@@ -54,6 +54,8 @@ const {
   registerJurgisGpsTracker,
   deleteJurgisGpsTracker,
   handleJurgisGpsWebhook,
+  getAdminGpsUsersList,
+  confirmJurgisGpsDelivery,
 } = require("./traktoriai/tractorsHub");
 
 // Importuojame Išmaniųjų Pranešimų pagalbininką
@@ -1246,6 +1248,26 @@ exports.controlSolarBattery = onRequest({ cors: true, invoker: "public" }, async
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
     const out = await controlSolarBatteryByDevice(db, admin, body.userId, body.deviceDocId, body.action);
     res.json(out);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+exports.getAdminGpsUsers = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const userId = req.query.userId || req.body?.userId;
+    const q = req.query.q || req.body?.q || "";
+    const users = await getAdminGpsUsersList(db, userId, q);
+    res.json({ success: true, users });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+exports.confirmJurgisGpsDelivery = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    const out = await confirmJurgisGpsDelivery(db, admin, body.userId, body.docId);
+    res.json({ success: true, ...out });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

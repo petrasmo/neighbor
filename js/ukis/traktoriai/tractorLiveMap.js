@@ -62,13 +62,14 @@ function getActiveFleetList(realMachines = []) {
             const isComb = (m.category || '').toLowerCase().includes('combine') || (m.name || '').toLowerCase().includes('s7') || (m.name || '').toLowerCase().includes('kombain');
 
             // 📡 JURGISAGRO UNIVERSALUS GPS (TELTONIKA FMC920 / BELARUS / MTZ / ZETOR)
+            // 📡 JURGISAGRO UNIVERSALUS GPS (TELTONIKA FMC920 / BELARUS / MTZ / ZETOR)
             if (m.isJurgisGps) {
                 const realSpeed = Number(m.speedKmh ?? 0);
                 const realRpm = Number(m.rpm ?? 0);
                 const realVolts = Number(m.batteryVolts ?? 12.6);
                 const realHours = m.engineHours ? parseFloat(m.engineHours) : 0;
                 const realDist = m.distanceKm ? parseFloat(m.distanceKm) : 0;
-                const isRunning = realRpm > 0 || realSpeed > 0.5 || realVolts >= 13.3;
+                const isRunning = m.isWorking !== undefined ? !!m.isWorking : (realRpm > 0 || realSpeed > 0.5);
 
                 return {
                     id: m.id,
@@ -83,8 +84,8 @@ function getActiveFleetList(realMachines = []) {
                     gpsReceiver: "4G LTE GNSS (Teltonika FMC920)",
                     isWorking: isRunning,
                     status: isRunning ? 'Variklis dirba (GPS Gyvai)' : 'Stovi (Degimas OFF)',
-                    speedKmh: realSpeed,
-                    rpm: realRpm,
+                    speedKmh: isRunning ? realSpeed : 0,
+                    rpm: isRunning ? realRpm : 0,
                     batteryVolts: realVolts,
                     engineHours: realHours,
                     distanceKm: realDist,
@@ -985,4 +986,34 @@ function updateCockpitHud() {
     setTxt('hud-vra-rate', `${activeUnit.currentVraRate} kg/ha`);
     setTxt('hud-worked-ha', `${activeUnit.workedAreaHa.toFixed(2)} ha`);
     setTxt('hud-voltage', `${activeUnit.batteryVolts} V`);
+}
+
+export function liveUpdateOpenCockpitIfMatch(realMachines = []) {
+    const sheet = document.getElementById('tractor-cockpit-bottom-sheet');
+    if (!sheet || sheet.classList.contains('hidden') || !activeUnit) return;
+
+    const fleet = getActiveFleetList(realMachines);
+    const updated = fleet.find(u => u.id === activeUnit.id);
+    if (!updated) return;
+
+    activeUnit = {
+        ...activeUnit,
+        ...updated,
+        lat: updated.realLocation?.lat || activeUnit.lat,
+        lng: updated.realLocation?.lng || activeUnit.lng,
+        heading: updated.realLocation?.heading ?? activeUnit.heading
+    };
+
+    const rightPanelEl = document.getElementById('cockpit-telemetry-panel');
+    if (rightPanelEl) {
+        rightPanelEl.innerHTML = renderRightCockpitPanelHtml(activeUnit);
+    }
+    if (tractorMarker && activeUnit.lat && activeUnit.lng) {
+        tractorMarker.setLatLng([activeUnit.lat, activeUnit.lng]);
+        tractorMarker.setIcon(createTractorMapIcon(activeUnit.name, activeUnit.speedKmh));
+    }
+    if (tractorTrailPolyline && activeUnit.realLocation?.trail?.length > 0) {
+        tractorTrailPolyline.setLatLngs(activeUnit.realLocation.trail);
+    }
+    updateCockpitHud();
 }

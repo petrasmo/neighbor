@@ -8,6 +8,7 @@ import {
     generateLimingVraGrid,
     buildBinaryShapefileFromCells
 } from '../vraGridEngine.js';
+import { openTractorCabinNavigator } from './tractorCabinNavigator.js';
 
 let previewMap = null;
 let previewPolygonLayer = null;
@@ -341,7 +342,9 @@ export function renderTractorWorkOrdersSection() {
 
                     <!-- MINI ŽEMĖLAPIS SU VAGOMIS IR TECHNOLOGINĖMIS VĖŽĖMIS -->
                     <div id="order-ab-preview-map" style="width: 100%; height: 310px; min-height: 310px; border-radius: 14px; overflow: hidden; border: 1.5px solid var(--border-color); background: #0f1712; position: relative; z-index: 10;"></div>
-
+                    <button type="button" id="btn-open-cabin-nav-main" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-95 font-black rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
+                        <span>📱</span> <span>Atidaryti Kabinos GPS Navigatorių (Pilnas Ekranas • Vagų Švieslentė & RTK)</span>
+                    </button>
                     <!-- 4 MARŠRUTO PATIKROS RODIKLIAI -->
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs pt-1">
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
@@ -932,6 +935,17 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         } catch (err) {
             showBottomToast("Klaida saugant užduotį: " + err.message, "error");
         }
+    });
+    document.getElementById('btn-open-cabin-nav-main')?.addEventListener('click', () => {
+        const f = getActiveTargetField();
+        openTractorCabinNavigator({
+            field: f,
+            widthM: parseFloat(widthInp?.value) || 4.0,
+            angleDeg: parseInt(angleSlider?.value || '90', 10),
+            tramlineEveryN: currentPreviewMetrics.tramlineEveryN || 0,
+            category: catSel?.value || 'Lauko darbas',
+            title: `${catSel?.value || 'Darbas'} • ${f?.name || 'Laukas'}`
+        });
     });
 
     listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel);

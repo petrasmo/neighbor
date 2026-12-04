@@ -17,7 +17,9 @@ const {
 } = require("./claasSync");
 
 const {
+  getAdminGpsUsersList,
   registerJurgisGpsTracker,
+  confirmJurgisGpsDelivery,
   deleteJurgisGpsTracker,
   handleJurgisGpsWebhook,
 } = require("./jurgisGpsSync");
@@ -68,4 +70,6 @@ module.exports = {
   registerJurgisGpsTracker,
   deleteJurgisGpsTracker,
   handleJurgisGpsWebhook,
+  getAdminGpsUsersList,
+  confirmJurgisGpsDelivery,
 };
