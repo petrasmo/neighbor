@@ -3,7 +3,6 @@ import { showBottomToast, showDialog } from '../../core/ui.js';
 
 let phoneBeaconInterval = null;
 let activeBeaconImei = null;
-let cachedAdminUsers = [];
 
 export function renderTractorBrandsHubSection(deereState, userFields, userData = null) {
     const currentEmail = window.firebase?.auth?.()?.currentUser?.email || userData?.email || '';
@@ -26,7 +25,6 @@ export function renderTractorBrandsHubSection(deereState, userFields, userData =
     const jurgisTractors = (deereState?.machines || []).filter(m => m.isJurgisGps);
     const pendingTractors = jurgisTractors.filter(t => t.deliveryConfirmed === false);
 
-    // Ūkininkui rodomas 1 paspaudimo patvirtinimas, kai gauna trekerį paštu!
     const pendingDeliveryBannerHtml = pendingTractors.map(t => `
         <div class="p-4 bg-green-500/15 border-2 border-green-500 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-lg">
             <div class="space-y-1">
@@ -239,19 +237,18 @@ export function renderTractorBrandsHubSection(deereState, userFields, userData =
                                 </select>
                             </div>
 
-                            <!-- A) JURGISAGRO PARUOŠTAS KOMPLEKTAS -->
+                            <!-- A) JURGISAGRO PARUOŠTAS KOMPLEKTAS (VISA REKLAMA VIETOJE!) -->
                             <div id="box-jgps-jurgis-easy" class="p-4 bg-green-500/10 border border-green-500/40 rounded-2xl space-y-2.5">
                                 <div class="flex items-start gap-2.5">
                                     <span class="text-xl shrink-0">🌐</span>
                                     <div class="space-y-1.5">
-                                        <label class="font-bold uppercase text-amber-400 block">1. Ūkininko paieška pagal el. paštą (įveskite bent 3 raides) *</label>
-                                        <input id="adm-gps-user-search" type="text" autocomplete="off" placeholder="🔍 Pvz.: jonas arba @gmail..." class="w-full h-10 bg-tractorBg border border-tractorBorder focus:border-amber-500 rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
-                                        <input id="adm-gps-selected-uid" type="hidden" value="">
-                                        <div id="adm-gps-selected-badge" class="hidden p-2.5 bg-green-500/15 border border-green-500/40 rounded-xl flex items-center justify-between gap-2 text-xs"></div>
-                                        <div id="adm-gps-search-results" class="hidden max-h-44 overflow-y-auto bg-tractorBg border border-tractorBorder rounded-xl divide-y divide-tractorBorder/50"></div>
+                                        <strong class="text-green-400 text-xs block">JurgisAgro Komplektas – 10 metų ryšio BE MĖNESINIŲ MOKESČIŲ!</strong>
+                                        <p class="text-[11px] text-slate-200 leading-relaxed">🎁 <strong>0 €/mėn. abonementas:</strong> SIM kortelės veikimas numatytas net <strong>iki 10 metų nemokamai</strong> (be jokių sutarčių ir kasmetinių papildymų).</p>
+                                        <p class="text-[11px] text-slate-200 leading-relaxed">📡 <strong>Veikia VISUOSE tinkluose (Bitė + Telia + Tele2):</strong> automatiškai jungiasi prie to bokšto, kieno ryšys jūsų laukuose ar pamiškėje tuo metu geriausias – kad ir kur būtumėte!</p>
+                                        <p class="text-[11px] text-slate-300 leading-relaxed">📦 <strong>Jokio vargo:</strong> viską suprogramuosime ir ištestuosime prieš išsiųsdami! Gavę trekerį prijungsite tik 2 laidus ir paspausite 1 mygtuką: <strong>„✅ Gavau trekerį!“</strong>.</p>
                                     </div>
                                 </div>
-                                <button type="button" onclick="window.openJurgisContactModal && window.openJurgisContactModal()" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-90 rounded-xl text-xs font-extrabold uppercase tracking-wider shadow cursor-pointer transition">🛒 Užsisakyti paruoštą JurgisAgro GPS komplektą ➔</button>
+                                <button type="button" onclick="window.openJurgisContactModal && window.openJurgisContactModal()" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-90 rounded-xl text-xs font-extrabold uppercase tracking-wider shadow cursor-pointer transition">🛒 Užsisakyti paruoštą JurgisAgro GPS komplektą (10 m. + visi tinklai) ➔</button>
                             </div>
 
                             <!-- B) SAVARANKIŠKAS PAJUNGIMAS (DIY) -->
@@ -306,7 +303,7 @@ export function renderTractorBrandsHubSection(deereState, userFields, userData =
                 </div>
             </div>
 
-            <!-- BOTTOM SHEET #2: 👑 ADMINO PANELĖ – PARUOŠTI IR PRISKIRTI TREKERĮ ŪKININKUI -->
+            <!-- BOTTOM SHEET #2: 👑 ADMINO PANELĖ (PAIEŠKA PAGAL 3 RAIDES + SMS SUGENERAVIMAS) -->
             ${isAdmin ? `
             <div id="modal-admin-assign-gps" class="fixed inset-0 bg-black/80 z-[10006] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm">
                 <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-amber-500 rounded-t-3xl rounded-b-none max-w-xl w-full shadow-2xl relative text-xs" style="max-height: 92dvh; display: flex; flex-direction: column; overflow: hidden;">
@@ -373,7 +370,6 @@ export function renderTractorBrandsHubSection(deereState, userFields, userData =
                                 </div>
                             </div>
 
-                            <!-- ČIA PO PRISKYRIMO PARODOMA PARUOŠTA SMS KOMANDA PETRUI! -->
                             <div id="adm-gps-result-box" class="hidden p-3.5 bg-green-500/10 border border-green-500/40 rounded-2xl space-y-2.5"></div>
                         </div>
 
@@ -506,7 +502,6 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
         };
     });
 
-    // ŪKININKO PATVIRTINIMAS 1 MYGTUKU („Gavau trekerį!“)
     document.querySelectorAll('.btn-confirm-gps-delivery').forEach(btn => {
         btn.onclick = async () => {
             if (!currentUser) return;
@@ -589,7 +584,7 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
         }
     });
 
-    // BOTTOM SHEET #2: 👑 ADMINO PANELĖ (ŪKININKŲ SĄRAŠAS + SMS SUGENERAVIMAS)
+    // BOTTOM SHEET #2: 👑 ADMINO PANELĖ (PAIEŠKA NUO 3 RAIDŽIŲ + SMS SUGENERAVIMAS)
     const adminModal = document.getElementById('modal-admin-assign-gps');
     const adminSearchInp = document.getElementById('adm-gps-user-search');
     const adminSelectedUidInp = document.getElementById('adm-gps-selected-uid');
@@ -639,7 +634,11 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
             try {
                 const res = await fetch(`https://us-central1-neighborpm-b9968.cloudfunctions.net/getAdminGpsUsers?userId=${currentUser.uid}&q=${encodeURIComponent(q)}`);
                 const data = await res.json();
-                const users = data?.users || [];
+                const qLow = q.toLowerCase();
+                const users = (data?.users || []).filter(u =>
+                    (u.email || '').toLowerCase().includes(qLow) || (u.name || '').toLowerCase().includes(qLow)
+                ).slice(0, 15);
+
                 if (users.length === 0) {
                     adminResultsBox.innerHTML = `<div class="p-2.5 text-[11px] text-amber-400">Pagal „${q}“ ūkininkų nerasta.</div>`;
                     return;
@@ -734,5 +733,59 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
         } else {
             showBottomToast("Klaida: " + (data.error || "Nepavyko"), "error");
         }
+    });
+
+    document.querySelectorAll('.btn-delete-jurgis-tracker').forEach(btn => {
+        btn.onclick = () => {
+            const docId = btn.getAttribute('data-del-tracker');
+            showDialog("Pašalinti GPS trekerį?", "Ar tikrai norite pašalinti šį traktorių iš JurgisAgro GPS sąrašo?", "🗑️", async () => {
+                await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/deleteJurgisGpsTracker", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ userId: currentUser.uid, docId })
+                });
+                showBottomToast("🗑️ Traktorius pašalintas.");
+                if (typeof onRefreshCallback === 'function') onRefreshCallback();
+            }, true);
+        };
+    });
+
+    document.querySelectorAll('.btn-toggle-phone-beacon').forEach(btn => {
+        btn.onclick = () => {
+            const imei = btn.getAttribute('data-beacon-imei');
+            if (activeBeaconImei === imei) {
+                clearInterval(phoneBeaconInterval);
+                phoneBeaconInterval = null;
+                activeBeaconImei = null;
+                showBottomToast("⏹️ Telefono GPS siųstuvas sustabdytas.");
+                if (typeof onRefreshCallback === 'function') onRefreshCallback();
+                return;
+            }
+            if (!navigator.geolocation) { showBottomToast("Jūsų naršyklė nepalaiko GPS.", "error"); return; }
+            activeBeaconImei = imei;
+            showBottomToast(`📡 Telefonas tapo „${imei}“ GPS trekeriu! Siunčiamos gyvos koordinatės...`);
+
+            const sendPing = () => {
+                navigator.geolocation.getCurrentPosition(async (pos) => {
+                    await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/jurgisGpsWebhook", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            imei: imei,
+                            lat: pos.coords.latitude,
+                            lng: pos.coords.longitude,
+                            speedKmh: pos.coords.speed ? pos.coords.speed * 3.6 : 8.5,
+                            heading: pos.coords.heading || 90,
+                            voltageV: 14.2,
+                            ignition: true
+                        })
+                    });
+                    if (typeof onRefreshCallback === 'function') onRefreshCallback();
+                });
+            };
+            sendPing();
+            if (phoneBeaconInterval) clearInterval(phoneBeaconInterval);
+            phoneBeaconInterval = setInterval(sendPing, 6000);
+        };
     });
 }
