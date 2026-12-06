@@ -13,21 +13,21 @@ let lastAiSuggestedPlan = null;
 
 const RULE_CATALOG = {
     geofence_enter: {
-        title: "📱 GPS Priartėjus prie relės (Atvykus į zoną ≤ X m)",
+        title: "📱 GPS Priartėjus prie relės (≤ X m)",
         defaultRole: "turn_on",
         defaultParams: { radiusM: 25, action: "on" }
     },
     geofence_leave: {
-        title: "🚗 GPS Nutolus nuo relės (Išvykus už zonos > X m)",
+        title: "🚗 GPS Nutolus nuo relės (> X m)",
         defaultRole: "turn_off",
         defaultParams: { radiusM: 30, action: "off" }
     },
     solar_snow_detect: {
-        title: "❄️☀️ Sniegas ant saulės elektrinės (Šviečia saulė ≥ W/m², bet gamyba ≤ kW)",
+        title: "❄️☀️ Sniegas ant saulės elektrinės (Saulė ≥ W/m², gamyba ≤ kW)",
         defaultRole: "turn_on",
         defaultParams: { minRadiationWm2: 150, maxSolarKw: 0.15 }
     },
-    price_limit: { title: "⚡ Nord Pool Kainos Riba", defaultRole: "turn_on", defaultParams: { op: "lt", maxCt: 10.0 } },
+    price_limit: { title: "⚡ Nord Pool Kainos Riba (ct/kWh)", defaultRole: "turn_on", defaultParams: { op: "lt", maxCt: 10.0 } },
     cheapest_hours: { title: "🏆 Nord Pool N Pigiausių Valandų per Parą", defaultRole: "turn_on", defaultParams: { count: 4 } },
     schedule: {
         title: "🗓️ Savaitinis Tvarkaraštis (Pr–Sk valandos)",
@@ -50,6 +50,7 @@ function normalizeRelayConfig(rawCfg = {}) {
         lat: Number(rawCfg.lat ?? 55.2885),
         lng: Number(rawCfg.lng ?? 23.9745),
         pulseSeconds: Number(rawCfg.pulseSeconds ?? rawCfg.pulse?.seconds ?? 2),
+        lastActionMode: rawCfg.lastActionMode || 'switch', // 'switch' | 'pulse'
         rulesList: list
     };
 }
@@ -66,15 +67,15 @@ export function renderRelayControlTabHtml(dev, tel) {
     ).join('');
 
     return `
-        <div class="space-y-4 text-xs max-w-5xl mx-auto">
+        <div class="space-y-3.5 text-xs w-full">
             <!-- 1. BŪSENOS, VALDYMO IR AUTOPILOTO JUOSTA -->
-            <div class="bg-tractorBg border-2 ${isOn ? 'border-green-500' : 'border-tractorBorder'} rounded-2xl p-4 shadow-md space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="bg-tractorBg border-2 ${isOn ? 'border-green-500' : 'border-tractorBorder'} rounded-2xl p-3 sm:p-4 shadow-md space-y-3">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div class="flex items-center gap-3">
-                        <div class="w-12 h-12 rounded-2xl ${isOn ? 'bg-green-500/20 border-2 border-green-500' : 'bg-tractorSurface border border-tractorBorder'} flex items-center justify-center text-2xl">⚡</div>
+                        <div class="w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-2xl ${isOn ? 'bg-green-500/20 border-2 border-green-500' : 'bg-tractorSurface border border-tractorBorder'} flex items-center justify-center text-2xl">⚡</div>
                         <div>
                             <div class="flex items-center gap-2 flex-wrap">
-                                <strong class="font-oswald text-xl sm:text-2xl font-black uppercase ${isOn ? 'text-green-500' : 'text-slate-400'}">
+                                <strong class="font-oswald text-lg sm:text-2xl font-black uppercase ${isOn ? 'text-green-500' : 'text-slate-400'}">
                                     ${isOn ? '🟢 ĮJUNGTA (ON)' : '⚪ IŠJUNGTA (OFF)'}
                                 </strong>
                                 <span id="relay-live-countdown-badge" class="hidden px-2.5 py-0.5 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/40 font-mono font-extrabold text-xs animate-pulse"></span>
@@ -88,12 +89,19 @@ export function renderRelayControlTabHtml(dev, tel) {
                         </div>
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-2">
-                        <button type="button" id="btn-relay-turn-on" style="background-color: #2E7D32; color: #FFFFFF;" class="h-10 px-4 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase shadow cursor-pointer transition">⚡ Įjungti</button>
-                        <button type="button" id="btn-relay-turn-off" class="h-10 px-4 bg-red-600 hover:bg-red-500 text-white font-extrabold rounded-xl text-xs uppercase shadow cursor-pointer transition">⏻ Išjungti</button>
-                        <div class="flex items-center bg-tractorSurface border border-tractorBorder rounded-xl p-1 gap-1">
-                            <button type="button" id="btn-relay-pulse-now" class="h-8 px-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs uppercase cursor-pointer transition">🚪 Impulsas</button>
-                            <input id="inp-pulse-sec" type="number" min="1" max="60" value="${cfg.pulseSeconds}" class="w-11 h-8 bg-tractorBg border border-tractorBorder rounded-lg text-center font-mono font-bold outline-none" style="color: var(--text-main);">
+                    <!-- GRIEŽTAI VIENOJE EILUTĖJE: ĮJUNGTI | IŠJUNGTI | IMPULSAS [s] -->
+                    <div class="flex flex-nowrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto">
+                        <button type="button" id="btn-relay-turn-on" style="background-color: #2E7D32; color: #FFFFFF;" class="flex-1 lg:flex-none h-10 px-2.5 sm:px-4 hover:opacity-90 font-extrabold rounded-xl text-[11px] sm:text-xs uppercase shadow cursor-pointer transition whitespace-nowrap flex items-center justify-center gap-1">
+                            <span>⚡</span> <span>Įjungti</span>
+                        </button>
+                        <button type="button" id="btn-relay-turn-off" class="flex-1 lg:flex-none h-10 px-2.5 sm:px-4 bg-red-600 hover:bg-red-500 text-white font-extrabold rounded-xl text-[11px] sm:text-xs uppercase shadow cursor-pointer transition whitespace-nowrap flex items-center justify-center gap-1">
+                            <span>⏻</span> <span>Išjungti</span>
+                        </button>
+                        <div class="flex items-center bg-tractorSurface border border-tractorBorder rounded-xl p-1 gap-1 shrink-0 h-10">
+                            <button type="button" id="btn-relay-pulse-now" class="h-8 px-2.5 sm:px-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-[11px] sm:text-xs uppercase cursor-pointer transition whitespace-nowrap flex items-center gap-1">
+                                <span>🚪</span> <span>Impulsas</span>
+                            </button>
+                            <input id="inp-pulse-sec" type="number" min="1" max="60" value="${cfg.pulseSeconds}" class="w-9 sm:w-11 h-8 bg-tractorBg border border-tractorBorder rounded-lg text-center font-mono font-bold outline-none text-xs" style="color: var(--text-main);">
                             <span class="text-[10px] text-slate-400 pr-1">s</span>
                         </div>
                     </div>
@@ -101,24 +109,24 @@ export function renderRelayControlTabHtml(dev, tel) {
 
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-tractorBorder/60">
                     <label class="flex items-center gap-2.5 cursor-pointer select-none">
-                        <input type="checkbox" id="chk-relay-autopilot" class="w-5 h-5 accent-tractorPrimary cursor-pointer" ${cfg.autopilotEnabled ? 'checked' : ''}>
+                        <input type="checkbox" id="chk-relay-autopilot" class="w-5 h-5 accent-tractorPrimary cursor-pointer shrink-0" ${cfg.autopilotEnabled ? 'checked' : ''}>
                         <div>
                             <strong class="text-xs sm:text-sm font-bold block" style="color: var(--text-main);">🤖 Įjungti Taisyklių ir GPS Autopilotą (Pagal Prioritetą #1 ➔ #N)</strong>
                             <span class="text-[11px] text-slate-400">Kai įjungta – GPS radaras gyvai seka atstumą: priartėjus įjungia/atidaro, nutolus išjungia/uždaro!</span>
                         </div>
                     </label>
 
-                    <button type="button" id="btn-save-relay-rules" style="background-color: #2E7D32; color: #FFFFFF;" class="h-10 px-5 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer transition flex items-center gap-1.5">
+                    <button type="button" id="btn-save-relay-rules" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full sm:w-auto justify-center h-10 px-5 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer transition flex items-center gap-1.5">
                         <span>💾</span> <span>Išsaugoti Nustatymus</span>
                     </button>
                 </div>
             </div>
 
             <!-- 🤖 1B. JURGISAGRO AI INŽINIERIUS – ELEKTRIKAS (BALSU 🎤 ARBA TEKSTU) -->
-            <div class="bg-tractorBg border-2 border-amber-500/50 rounded-2xl p-4 shadow-lg space-y-3">
+            <div class="bg-tractorBg border-2 border-amber-500/50 rounded-2xl p-3 sm:p-4 shadow-lg space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-tractorBorder/60 pb-2.5">
                     <div class="flex items-center gap-2.5">
-                        <span class="text-2xl bg-amber-500/15 border border-amber-500/40 w-10 h-10 rounded-xl flex items-center justify-center">🤖</span>
+                        <span class="text-2xl bg-amber-500/15 border border-amber-500/40 w-10 h-10 shrink-0 rounded-xl flex items-center justify-center">🤖</span>
                         <div>
                             <div class="flex items-center gap-2 flex-wrap">
                                 <h4 class="font-oswald text-base sm:text-lg font-bold uppercase tracking-wide" style="color: var(--text-main);">
@@ -157,15 +165,15 @@ export function renderRelayControlTabHtml(dev, tel) {
 
                 <!-- ĮVEDIMO LAUKAS + MIKROFONAS + SIŲSTI -->
                 <div class="flex flex-col sm:flex-row gap-2">
-                    <div class="relative flex-1">
+                    <div class="relative flex-1 min-w-0">
                         <input id="inp-relay-ai-prompt" type="text" placeholder="Pvz.: Noriu, kad nutirptų sniegas nuo elektrinės / Noriu atidaryti vartus privažiavus..."
-                            class="w-full h-11 bg-tractorSurface border border-tractorBorder focus:border-amber-500 rounded-xl pl-3.5 pr-10 text-xs font-medium outline-none" style="color: var(--text-main);">
+                            class="w-full h-10 bg-tractorSurface border border-tractorBorder focus:border-amber-500 rounded-xl px-3.5 text-xs font-medium outline-none" style="color: var(--text-main);">
                     </div>
                     <div class="flex items-center gap-2 shrink-0">
-                        <button type="button" id="btn-relay-ai-voice" class="h-11 px-3.5 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-xl font-bold text-xs cursor-pointer transition flex items-center gap-1.5" style="color: var(--text-main);" title="Pasakyti balsu lietuviškai">
+                        <button type="button" id="btn-relay-ai-voice" class="h-10 px-3.5 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-xl font-bold text-xs cursor-pointer transition flex items-center gap-1.5" style="color: var(--text-main);" title="Pasakyti balsu lietuviškai">
                             <span id="relay-voice-icon">🎤</span> <span id="relay-voice-text">Balsu</span>
                         </button>
-                        <button type="button" id="btn-relay-ai-ask" class="h-11 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition flex items-center gap-1.5 whitespace-nowrap">
+                        <button type="button" id="btn-relay-ai-ask" class="flex-1 sm:flex-none justify-center h-10 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition flex items-center gap-1.5 whitespace-nowrap">
                             <span>✨</span> <span>Klausti AI Inžinieriaus</span>
                         </button>
                     </div>
@@ -175,21 +183,21 @@ export function renderRelayControlTabHtml(dev, tel) {
                 <div id="box-relay-ai-result" class="hidden bg-tractorSurface border border-amber-500/40 rounded-2xl p-4 space-y-3"></div>
             </div>
 
-            <!-- 2. TAISYKLIŲ KONSTRUKTORIUS (PO VIENĄ PAGAL PRIORITETĄ) -->
-            <div class="bg-tractorBg border border-tractorBorder rounded-2xl p-4 shadow-md space-y-3.5">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-tractorBorder/60 pb-3">
-                    <div>
+            <!-- 2. TAISYKLIŲ KONSTRUKTORIUS (KOMPAKTIŠKAS, NIEKADA NEIŠLENDA UŽ KRAŠTO!) -->
+            <div class="bg-tractorBg border border-tractorBorder rounded-2xl p-3 sm:p-4 shadow-md space-y-3">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 border-b border-tractorBorder/60 pb-3">
+                    <div class="min-w-0">
                         <h4 class="font-oswald text-base sm:text-lg font-bold uppercase flex items-center gap-2" style="color: var(--text-main);">
-                            <span>📋</span> Valdymo Taisyklės ir Prioritetų Eilė
+                            <span>📋</span> <span>Valdymo Taisyklės ir Prioritetų Eilė</span>
                         </h4>
                         <p class="text-[11px] text-slate-400">Pridėkite su AI Inžinieriumi viršuje arba po vieną taisyklę iš sąrašo ir kilnokite su <strong>⬆️ / ⬇️</strong>.</p>
                     </div>
 
-                    <div class="flex items-center gap-2 shrink-0">
-                        <select id="sel-add-relay-rule-type" class="h-10 bg-tractorSurface border border-tractorBorder rounded-xl px-3 font-bold text-xs outline-none cursor-pointer" style="color: var(--text-main);">
+                    <div class="flex items-center gap-2 w-full lg:w-auto lg:max-w-xl min-w-0">
+                        <select id="sel-add-relay-rule-type" class="flex-1 min-w-0 w-full h-10 bg-tractorSurface border border-tractorBorder rounded-xl px-2.5 font-bold text-xs outline-none cursor-pointer truncate" style="color: var(--text-main);">
                             ${catalogOptions}
                         </select>
-                        <button type="button" id="btn-add-relay-rule" style="background-color: #2E7D32; color: #FFFFFF;" class="h-10 px-4 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition whitespace-nowrap flex items-center gap-1">
+                        <button type="button" id="btn-add-relay-rule" style="background-color: #2E7D32; color: #FFFFFF;" class="shrink-0 h-10 px-3.5 sm:px-4 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition whitespace-nowrap flex items-center gap-1">
                             <span>➕</span> <span>Pridėti taisyklę</span>
                         </button>
                     </div>
@@ -199,7 +207,7 @@ export function renderRelayControlTabHtml(dev, tel) {
             </div>
 
             <!-- 3. TIKSLUS RELĖS VIETOS ŽEMĖLAPIS (MAX-ZOOM 22 + PILNAS EKRANAS) -->
-            <div id="relay-map-card-wrap" class="bg-tractorBg border border-tractorBorder rounded-2xl p-4 shadow-md space-y-3 flex flex-col">
+            <div id="relay-map-card-wrap" class="bg-tractorBg border border-tractorBorder rounded-2xl p-3 sm:p-4 shadow-md space-y-3 flex flex-col">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-tractorBorder/60 pb-2.5 shrink-0">
                     <div>
                         <h4 class="font-oswald text-base font-bold uppercase flex items-center gap-1.5" style="color: var(--text-main);">
@@ -231,6 +239,16 @@ export function renderRelayControlTabHtml(dev, tel) {
 
 export function bindRelayControlEvents(currentUser, dev, executeCommand, onConfigSaved) {
     const cfg = normalizeRelayConfig(dev.config || {});
+
+    const rememberRelayActionMode = (mode) => {
+        cfg.lastActionMode = mode;
+        if (!dev.config) dev.config = {};
+        dev.config.lastActionMode = mode;
+        try {
+            localStorage.setItem(`jurgis_relay_mode_${dev.id}`, mode);
+            if (cfg.pulseSeconds) localStorage.setItem(`jurgis_relay_pulse_sec_${dev.id}`, String(cfg.pulseSeconds));
+        } catch (e) {}
+    };
 
     const startLiveAutoOffWatcher = (targetTs) => {
         if (autoOffCountdownInterval) clearInterval(autoOffCountdownInterval);
@@ -322,7 +340,7 @@ export function bindRelayControlEvents(currentUser, dev, executeCommand, onConfi
 
         if (cfg.rulesList.length === 0) {
             listEl.innerHTML = `
-                <div class="py-8 text-center bg-tractorSurface/60 border border-dashed border-tractorBorder rounded-2xl space-y-1.5">
+                <div class="py-6 text-center bg-tractorSurface/60 border border-dashed border-tractorBorder rounded-2xl space-y-1">
                     <span class="text-2xl block">⚡</span>
                     <strong class="text-xs block" style="color: var(--text-main);">Dar nepridėta nė viena automatinė taisyklė</strong>
                     <p class="text-[11px] text-slate-400">Pasinaudokite <strong>🤖 AI Inžinieriumi</strong> viršuje arba pridėkite taisyklę rankiniu būdu.</p>
@@ -531,21 +549,24 @@ export function bindRelayControlEvents(currentUser, dev, executeCommand, onConfi
     });
 
     document.getElementById('btn-relay-turn-on')?.addEventListener('click', () => {
+        rememberRelayActionMode('switch');
         const autoOffRule = cfg.rulesList.find(r => r.type === 'auto_off');
         const timerSec = autoOffRule ? Number(autoOffRule.params?.minutes || 30) * 60 : 0;
         if (timerSec > 0) startLiveAutoOffWatcher(Date.now() + timerSec * 1000);
-        executeCommand({ deviceDocId: dev.id, fanOnOff: 'on', timerSec }, timerSec > 0 ? `⚡ Relė įjungta (Auto-OFF po ${timerSec / 60} min.)!` : '⚡ Relė įjungta (ON)!');
+        executeCommand({ deviceDocId: dev.id, fanOnOff: 'on', timerSec, lastActionMode: 'switch' }, timerSec > 0 ? `⚡ Relė įjungta (Auto-OFF po ${timerSec / 60} min.)!` : '⚡ Relė įjungta (ON)!');
     });
 
     document.getElementById('btn-relay-turn-off')?.addEventListener('click', () => {
+        rememberRelayActionMode('switch');
         startLiveAutoOffWatcher(null);
-        executeCommand({ deviceDocId: dev.id, fanOnOff: 'off' }, '⏻ Relė išjungta (OFF)!');
+        executeCommand({ deviceDocId: dev.id, fanOnOff: 'off', lastActionMode: 'switch' }, '⏻ Relė išjungta (OFF)!');
     });
 
     document.getElementById('btn-relay-pulse-now')?.addEventListener('click', () => {
         const sec = Math.max(1, parseInt(document.getElementById('inp-pulse-sec')?.value || '2', 10));
         cfg.pulseSeconds = sec;
-        executeCommand({ deviceDocId: dev.id, fanOnOff: 'on', timerSec: sec }, `🚪 Išsiųstas ${sec} sek. impulsas!`);
+        rememberRelayActionMode('pulse');
+        executeCommand({ deviceDocId: dev.id, fanOnOff: 'on', timerSec: sec, lastActionMode: 'pulse' }, `🚪 Išsiųstas ${sec} sek. impulsas!`);
     });
 
     document.getElementById('chk-show-map-circle')?.addEventListener('change', (e) => {

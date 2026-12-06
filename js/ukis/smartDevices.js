@@ -53,7 +53,7 @@ export function initSmartDevicesTab(currentUser, userData) {
                         <span>🔌</span> <span>Mano Prijungti Įrenginiai</span>
                         <span id="smart-devices-count" class="bg-tractorPrimary/20 text-green-700 dark:text-green-400 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold">0</span>
                     </h3>
-                    <span class="text-xs text-slate-400">Spauskite ant įrenginio valdymo pultui atverti</span>
+                    <span class="text-xs text-slate-400">Spauskite ant įrenginio kortelės valdymo pultui atverti</span>
                 </div>
 
                 <div id="smart-devices-list" class="space-y-3">
@@ -178,9 +178,41 @@ export function initSmartDevicesTab(currentUser, userData) {
             </div>
         </div>
 
-        <!-- 2 BOTTOM SHEET: PILNAS VALDYMO PULTAS -->
+        <!-- 2 BOTTOM SHEET: PILNAS VALDYMO PULTAS PER VISĄ EKRANO PLOTĮ -->
         <div id="daikin-control-sheet" class="fixed inset-0 bg-black/80 z-[140] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm transition-all duration-300">
-            <div id="daikin-control-sheet-panel" class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-tractorBorder rounded-t-3xl rounded-b-none w-full max-w-7xl max-h-[94vh] flex flex-col overflow-hidden shadow-2xl relative"></div>
+            <div id="daikin-control-sheet-panel" class="bg-tractorSurface border-t-2 border-x-0 border-b-0 border-tractorBorder rounded-t-2xl rounded-b-none w-full max-h-[96vh] flex flex-col overflow-hidden shadow-2xl relative"></div>
+        </div>
+
+        <!-- 3 BOTTOM SHEET: ✏️ PERVADINTI ĮRENGINĮ -->
+        <div id="rename-smart-device-sheet" class="fixed inset-0 bg-black/80 z-[160] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm transition-all duration-300">
+            <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-tractorBorder rounded-t-3xl rounded-b-none p-5 sm:p-6 pb-8 max-w-lg w-full space-y-4 shadow-2xl relative">
+                <div class="flex justify-between items-center border-b border-tractorBorder/70 pb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xl">✏️</span>
+                        <h3 class="font-oswald text-lg sm:text-xl font-bold uppercase tracking-wider" style="color: var(--text-main);">
+                            Pakeisti Įrenginio Pavadinimą
+                        </h3>
+                    </div>
+                    <button type="button" id="btn-close-rename-device-sheet" class="w-9 h-9 rounded-xl bg-tractorBg hover:bg-tractorCard border border-tractorBorder text-slate-400 hover:text-white text-xl font-bold cursor-pointer flex items-center justify-center leading-none">&times;</button>
+                </div>
+
+                <div class="space-y-3 text-xs">
+                    <div class="space-y-1.5">
+                        <label class="text-[11px] font-bold text-slate-400 uppercase block">Naujas pavadinimas ūkyje *</label>
+                        <input id="inp-rename-sheet-name" type="text" placeholder="Pvz.: Kiemo vartai / Angaro šviesa"
+                            class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-3.5 text-sm font-bold outline-none" style="color: var(--text-main);">
+                    </div>
+
+                    <div class="flex items-center gap-2 pt-1">
+                        <button type="button" id="btn-cancel-rename-device-sheet" class="flex-1 h-11 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl font-bold text-xs uppercase cursor-pointer transition" style="color: var(--text-main);">
+                            Atšaukti
+                        </button>
+                        <button type="button" id="btn-save-rename-device-sheet" style="background-color: #2E7D32; color: #FFFFFF;" class="flex-1 h-11 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg cursor-pointer transition flex items-center justify-center gap-1.5">
+                            <span>💾</span> <span>Išsaugoti</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     `;
 
@@ -195,6 +227,67 @@ function isSmartIotDevice(dev) {
     if (dev.type === 'tractor_cloud' || dev.type === 'jurgis_tractor') return false;
     if (dev.brand === 'jurgis_gps' || dev.isJurgisGps) return false;
     return true;
+}
+
+function getRelayLastActionMode(dev) {
+    if (dev?.config?.lastActionMode) return dev.config.lastActionMode;
+    try {
+        const localMode = localStorage.getItem(`jurgis_relay_mode_${dev.id}`);
+        if (localMode === 'pulse' || localMode === 'switch') return localMode;
+    } catch (e) {}
+    return 'switch';
+}
+
+function getRelayPulseSec(dev) {
+    if (dev?.config?.pulseSeconds) return Number(dev.config.pulseSeconds);
+    try {
+        const localSec = parseInt(localStorage.getItem(`jurgis_relay_pulse_sec_${dev.id}`), 10);
+        if (localSec > 0) return localSec;
+    } catch (e) {}
+    return 2;
+}
+
+function openRenameDeviceBottomSheet(dev) {
+    if (!dev) return;
+    const sheet = document.getElementById('rename-smart-device-sheet');
+    const inp = document.getElementById('inp-rename-sheet-name');
+    const closeBtn = document.getElementById('btn-close-rename-device-sheet');
+    const cancelBtn = document.getElementById('btn-cancel-rename-device-sheet');
+    const saveBtn = document.getElementById('btn-save-rename-device-sheet');
+    if (!sheet || !inp || !saveBtn) return;
+
+    inp.value = dev.name || '';
+    sheet.classList.remove('hidden');
+    setTimeout(() => { inp.focus(); inp.select(); }, 60);
+
+    const closeSheet = () => sheet.classList.add('hidden');
+    if (closeBtn) closeBtn.onclick = closeSheet;
+    if (cancelBtn) cancelBtn.onclick = closeSheet;
+    sheet.onclick = (e) => { if (e.target === sheet) closeSheet(); };
+
+    const doSave = async () => {
+        const newName = inp.value.trim();
+        if (!newName) {
+            showBottomToast("Įveskite įrenginio pavadinimą!", "warning");
+            return;
+        }
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = `<span>⏳</span> <span>Saugoma...</span>`;
+        try {
+            await db.collection("user_smart_devices").doc(dev.id).update({ name: newName });
+            dev.name = newName;
+            closeSheet();
+            showBottomToast(`✅ Pavadinimas pakeistas į „${newName}“!`);
+        } catch (err) {
+            showBottomToast("Klaida: " + err.message, "error");
+        } finally {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = `<span>💾</span> <span>Išsaugoti</span>`;
+        }
+    };
+
+    saveBtn.onclick = doSave;
+    inp.onkeydown = (e) => { if (e.key === 'Enter') doSave(); };
 }
 
 function listenToSmartDevices(currentUser) {
@@ -287,9 +380,9 @@ function renderDevicesListHtml() {
                         </div>
                     </div>
 
-                    <div class="flex items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-tractorBorder/60">
-                        <button type="button" class="btn-open-panel-action h-10 px-4 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider flex items-center gap-1.5 shadow transition cursor-pointer">
-                            <span>${hasBattery ? '🔋' : '☀️'}</span> <span>${hasBattery ? 'Radaras ir Baterija ➔' : 'Saulės radaras ➔'}</span>
+                    <div class="flex items-center justify-end gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-tractorBorder/60">
+                        <button type="button" class="btn-rename-device-action h-10 px-3 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" style="color: var(--text-main);" data-dev-id="${dev.id}" title="Pervadinti įrenginį">
+                            <span>✏️</span>
                         </button>
                         <button type="button" class="btn-delete-device-action h-10 px-3 bg-red-950/20 hover:bg-red-950/40 border border-red-800/40 text-red-500 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" data-dev-id="${dev.id}" title="Pašalinti įrenginį">
                             <span>🗑️</span>
@@ -299,14 +392,38 @@ function renderDevicesListHtml() {
             `;
         }
 
-        // 2. ⚡ SHELLY IŠMANIOSIOS RELĖS KORTELĖ
+        // 2. ⚡ SHELLY IŠMANIOSIOS RELĖS KORTELĖ (SU GREITUOJU MYGTUKU DEŠINĖJE!)
         if (dev.type === 'smart_relay') {
             const isOn = tel.fanOnOff === 'on';
             const powerW = Number(tel.powerW ?? 0);
             const totalKwh = Number(tel.totalKwh ?? 0);
+            const lastMode = getRelayLastActionMode(dev);
+            const pulseSec = getRelayPulseSec(dev);
+
+            // Jei paskutinį kartą paspaudė Impulsas -> rodom Impulsas, kitu atveju jei įjungta -> Išjungti, kitu atveju -> Įjungti
+            let quickBtnHtml = '';
+            if (lastMode === 'pulse') {
+                quickBtnHtml = `
+                    <button type="button" class="btn-quick-relay-action h-10 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap" data-dev-id="${dev.id}" data-quick-act="pulse" data-pulse-sec="${pulseSec}">
+                        <span>🚪</span> <span>Impulsas (${pulseSec}s)</span>
+                    </button>
+                `;
+            } else if (isOn) {
+                quickBtnHtml = `
+                    <button type="button" class="btn-quick-relay-action h-10 px-4 bg-red-600 hover:bg-red-500 text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap" data-dev-id="${dev.id}" data-quick-act="off">
+                        <span>⏻</span> <span>Išjungti</span>
+                    </button>
+                `;
+            } else {
+                quickBtnHtml = `
+                    <button type="button" style="background-color: #2E7D32; color: #FFFFFF;" class="btn-quick-relay-action h-10 px-4 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap" data-dev-id="${dev.id}" data-quick-act="on">
+                        <span>⚡</span> <span>Įjungti</span>
+                    </button>
+                `;
+            }
 
             return `
-                <div class="card-open-device-sheet bg-tractorBg border-2 border-tractorBorder hover:border-tractorPrimary rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition cursor-pointer shadow-md" data-dev-id="${dev.id}">
+                <div class="card-open-device-sheet bg-tractorBg border-2 ${isOn ? 'border-green-500/70' : 'border-tractorBorder'} hover:border-tractorPrimary rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition cursor-pointer shadow-md" data-dev-id="${dev.id}">
                     <div class="space-y-2 flex-1">
                         <div class="flex flex-wrap items-center gap-2.5">
                             <span class="text-2xl">⚡</span>
@@ -330,9 +447,10 @@ function renderDevicesListHtml() {
                         </div>
                     </div>
 
-                    <div class="flex items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-tractorBorder/60">
-                        <button type="button" class="btn-open-panel-action h-10 px-4 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider flex items-center gap-1.5 shadow transition cursor-pointer">
-                            <span>⚡</span> <span>Taisyklės ir Pultas ➔</span>
+                    <div class="flex items-center justify-end gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-tractorBorder/60 w-full lg:w-auto">
+                        ${quickBtnHtml}
+                        <button type="button" class="btn-rename-device-action h-10 px-3 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" style="color: var(--text-main);" data-dev-id="${dev.id}" title="Pervadinti įrenginį">
+                            <span>✏️</span>
                         </button>
                         <button type="button" class="btn-delete-device-action h-10 px-3 bg-red-950/20 hover:bg-red-950/40 border border-red-800/40 text-red-500 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" data-dev-id="${dev.id}" title="Pašalinti įrenginį">
                             <span>🗑️</span>
@@ -347,6 +465,10 @@ function renderDevicesListHtml() {
             const isFanOn = tel.fanOnOff === 'on';
             const powerW = Number(tel.powerW ?? 0);
             const totalKwh = Number(tel.totalKwh ?? 0);
+
+            const quickSiloBtnHtml = isFanOn
+                ? `<button type="button" class="btn-quick-relay-action h-10 px-4 bg-red-600 hover:bg-red-500 text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap" data-dev-id="${dev.id}" data-quick-act="off"><span>⏻</span> <span>Išjungti</span></button>`
+                : `<button type="button" style="background-color: #2E7D32; color: #FFFFFF;" class="btn-quick-relay-action h-10 px-4 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap" data-dev-id="${dev.id}" data-quick-act="on"><span>⚡</span> <span>Įjungti</span></button>`;
 
             return `
                 <div class="card-open-device-sheet bg-tractorBg border-2 border-tractorBorder hover:border-tractorPrimary rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition cursor-pointer shadow-md" data-dev-id="${dev.id}">
@@ -375,9 +497,10 @@ function renderDevicesListHtml() {
                         </div>
                     </div>
 
-                    <div class="flex items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-tractorBorder/60">
-                        <button type="button" class="btn-open-panel-action h-10 px-4 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider flex items-center gap-1.5 shadow transition cursor-pointer">
-                            <span>⚙️</span> <span>Valdymo pultas ➔</span>
+                    <div class="flex items-center justify-end gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-tractorBorder/60 w-full lg:w-auto">
+                        ${quickSiloBtnHtml}
+                        <button type="button" class="btn-rename-device-action h-10 px-3 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" style="color: var(--text-main);" data-dev-id="${dev.id}" title="Pervadinti įrenginį">
+                            <span>✏️</span>
                         </button>
                         <button type="button" class="btn-delete-device-action h-10 px-3 bg-red-950/20 hover:bg-red-950/40 border border-red-800/40 text-red-500 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" data-dev-id="${dev.id}" title="Pašalinti įrenginį">
                             <span>🗑️</span>
@@ -421,9 +544,9 @@ function renderDevicesListHtml() {
                     </div>
                 </div>
 
-                <div class="flex items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-tractorBorder/60">
-                    <button type="button" class="btn-open-panel-action h-10 px-4 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider flex items-center gap-1.5 shadow transition cursor-pointer">
-                        <span>⚙️</span> <span>Valdymo pultas ➔</span>
+                <div class="flex items-center justify-end gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-tractorBorder/60">
+                    <button type="button" class="btn-rename-device-action h-10 px-3 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" style="color: var(--text-main);" data-dev-id="${dev.id}" title="Pervadinti įrenginį">
+                        <span>✏️</span>
                     </button>
                     <button type="button" class="btn-delete-device-action h-10 px-3 bg-red-950/20 hover:bg-red-950/40 border border-red-800/40 text-red-500 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" data-dev-id="${dev.id}" title="Pašalinti įrenginį">
                         <span>🗑️</span>
@@ -439,13 +562,87 @@ function bindListCardEvents(currentUser) {
 
     document.querySelectorAll('.card-open-device-sheet').forEach(card => {
         card.onclick = (e) => {
-            if (e.target.closest('.btn-delete-device-action')) return;
+            if (
+                e.target.closest('.btn-delete-device-action') ||
+                e.target.closest('.btn-rename-device-action') ||
+                e.target.closest('.btn-quick-relay-action')
+            ) return;
             const devId = card.getAttribute('data-dev-id');
             selectedDevice = userDevicesList.find(d => d.id === devId);
             if (selectedDevice) {
                 renderDeviceControlPanel(currentUser);
                 controlSheet?.classList.remove('hidden');
             }
+        };
+    });
+
+    // GREITASIS ĮJUNGIMAS / IŠJUNGIMAS / IMPULSAS TIESIAI IŠ SĄRAŠO
+    document.querySelectorAll('.btn-quick-relay-action').forEach(btn => {
+        btn.onclick = async (e) => {
+            e.stopPropagation();
+            if (!currentUser) {
+                openAuthModal('login');
+                return;
+            }
+            const devId = btn.getAttribute('data-dev-id');
+            const act = btn.getAttribute('data-quick-act'); // 'on' | 'off' | 'pulse'
+            const pulseSec = parseInt(btn.getAttribute('data-pulse-sec') || '2', 10);
+            const targetDev = userDevicesList.find(d => d.id === devId);
+            if (!targetDev) return;
+
+            let payload = { deviceDocId: devId };
+            let msg = "";
+
+            if (act === 'pulse') {
+                payload.fanOnOff = 'on';
+                payload.timerSec = pulseSec;
+                msg = `🚪 Išsiųstas ${pulseSec} sek. impulsas (${targetDev.name})!`;
+            } else if (act === 'off') {
+                payload.fanOnOff = 'off';
+                msg = `⏻ ${targetDev.name} išjungta (OFF)!`;
+            } else {
+                const autoOffRule = (targetDev.config?.rulesList || []).find(r => r.type === 'auto_off');
+                const timerSec = autoOffRule ? Number(autoOffRule.params?.minutes || 30) * 60 : 0;
+                payload.fanOnOff = 'on';
+                if (timerSec > 0) payload.timerSec = timerSec;
+                msg = `⚡ ${targetDev.name} įjungta (ON)!`;
+            }
+
+            const origHtml = btn.innerHTML;
+            btn.innerHTML = `<span>⏳</span> <span>Siunčiama...</span>`;
+            btn.disabled = true;
+
+            try {
+                const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/controlShellySilo", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        userId: currentUser.uid,
+                        ...payload
+                    })
+                });
+                const data = await res.json();
+                if (data && data.success) {
+                    showBottomToast(msg);
+                } else {
+                    showBottomToast("Shelly atsakymas: " + (data?.error || "Nepavyko"), "error");
+                }
+            } catch (err) {
+                showBottomToast("Klaida: " + err.message, "error");
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        };
+    });
+
+    // PERVADINTI ĮRENGINĮ PER BOTTOM SHEET TIESIAI IŠ SĄRAŠO
+    document.querySelectorAll('.btn-rename-device-action').forEach(btn => {
+        btn.onclick = (e) => {
+            e.stopPropagation();
+            const devId = btn.getAttribute('data-dev-id');
+            const targetDev = userDevicesList.find(d => d.id === devId);
+            if (targetDev) openRenameDeviceBottomSheet(targetDev);
         };
     });
 
@@ -498,50 +695,57 @@ function renderDeviceControlPanel(currentUser) {
         : ((isSilo || isRelay) ? 'Shelly Cloud Ryšys Aktyvus' : 'Daikin Cloud Ryšys Aktyvus');
 
     panel.innerHTML = `
-        <div class="shrink-0 bg-tractorSurface border-b border-tractorBorder px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 z-20">
-            <div class="flex flex-wrap items-center gap-2.5">
-                <span class="text-2xl">${headerIcon}</span>
-                <div>
-                    <h3 class="font-oswald text-lg sm:text-xl font-bold uppercase tracking-wider leading-tight" style="color: var(--text-main);">
-                        ${dev.name} (${tel.modelInfo || (isSolar ? `${solarBrandMeta.name} Inverteris` : ((isSilo || isRelay) ? 'Shelly Gen3/Gen4' : 'EHBH08EF9W'))})
-                    </h3>
-                    <span class="text-xs text-green-600 dark:text-green-400 font-bold">
-                        🟢 ${cloudLabel} ${updatedTimeStr ? `<span class="text-slate-400 font-normal ml-1">(Atnaujinta ${updatedTimeStr})</span>` : ''}
-                    </span>
+        <div class="shrink-0 bg-tractorSurface border-b border-tractorBorder px-3.5 sm:px-5 py-3 space-y-2.5 z-20">
+            <!-- VIRŠUTINĖ EILUTĖ: KAIRĖJE ŽAIBAS + PAVADINIMAS, DEŠINĖJE PERVADINTI, REFRESH IR UŽDARYMO KRYŽIUKAS (VIENOJE LINIJOJE!) -->
+            <div class="flex items-start justify-between gap-2">
+                <div class="flex items-start gap-2.5 min-w-0 flex-1">
+                    <span class="text-2xl shrink-0 leading-none mt-0.5">${headerIcon}</span>
+                    <div class="min-w-0 flex-1">
+                        <h3 class="font-oswald text-base sm:text-xl font-bold uppercase tracking-wider leading-tight break-words" style="color: var(--text-main);">
+                            ${dev.name} <span class="text-slate-400 text-xs sm:text-sm font-mono font-normal">(${tel.modelInfo || (isSolar ? `${solarBrandMeta.name} Inverteris` : ((isSilo || isRelay) ? 'Shelly Gen3/Gen4' : 'EHBH08EF9W'))})</span>
+                        </h3>
+                        <span class="text-xs text-green-600 dark:text-green-400 font-bold block mt-0.5">
+                            🟢 ${cloudLabel} ${updatedTimeStr ? `<span class="text-slate-400 font-normal ml-1">(Atnaujinta ${updatedTimeStr})</span>` : ''}
+                        </span>
+                    </div>
+                </div>
+
+                <!-- DEŠINĖJE VIRŠUJE: PERVADINTI (BOTTOM SHEET), REFRESH IR UŽDARYMAS -->
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" id="btn-sheet-rename-device" class="w-9 h-9 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" style="color: var(--text-main);" title="Pakeisti įrenginio pavadinimą">
+                        <span>✏️</span>
+                    </button>
+                    <button type="button" id="btn-sheet-refresh-now" class="w-9 h-9 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center" style="color: var(--text-main);" title="Nuskaityti dabar">
+                        <span>🔄</span>
+                    </button>
+                    <button type="button" id="btn-sheet-close-control" class="w-9 h-9 rounded-xl bg-tractorBg hover:bg-tractorCard border border-tractorBorder text-slate-400 hover:text-white text-xl font-bold cursor-pointer flex items-center justify-center leading-none" title="Uždaryti">&times;</button>
                 </div>
             </div>
 
-            <div class="flex items-center gap-2 flex-wrap">
-                ${isHybridSolar ? `
-                <div class="flex items-center gap-1 bg-tractorBg p-1 rounded-xl border border-tractorBorder">
-                    <button type="button" id="btn-solar-subtab-radar" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeSolarSubTab === 'radar' ? 'bg-tractorPrimary text-white shadow' : 'text-slate-400 hover:text-white'}">
-                        ☀️ Saulės Radaras
-                    </button>
-                    <button type="button" id="btn-solar-subtab-battery" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeSolarSubTab === 'battery' ? 'bg-tractorPrimary text-white shadow' : 'text-slate-400 hover:text-white'}">
-                        🔋 Baterija ir Nord Pool
-                    </button>
-                </div>
-                ` : ''}
-
-                ${(!isSilo && !isSolar && !isRelay) ? `
-                <div class="flex items-center gap-1 bg-tractorBg p-1 rounded-xl border border-tractorBorder">
-                    <button type="button" id="btn-subtab-control" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeModalSubTab === 'control' ? 'bg-tractorPrimary text-white shadow' : 'text-slate-400 hover:text-white'}">
-                        🎛️ Katilo Valdymas
-                    </button>
-                    <button type="button" id="btn-subtab-energy" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeModalSubTab === 'energy' ? 'bg-tractorPrimary text-white shadow' : 'text-slate-400 hover:text-white'}">
-                        📊 Sąnaudos (kWh ir €)
-                    </button>
-                </div>
-                ` : ''}
-
-                <button type="button" id="btn-sheet-refresh-now" class="h-9 px-3 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1" style="color: var(--text-main);" title="Nuskaityti dabar">
-                    <span>🔄</span>
+            ${isHybridSolar ? `
+            <div class="flex items-center gap-1 bg-tractorBg p-1 rounded-xl border border-tractorBorder w-fit">
+                <button type="button" id="btn-solar-subtab-radar" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeSolarSubTab === 'radar' ? 'bg-tractorPrimary text-white shadow' : 'text-slate-400 hover:text-white'}">
+                    ☀️ Saulės Radaras
                 </button>
-                <button type="button" id="btn-sheet-close-control" class="w-9 h-9 rounded-xl bg-tractorBg hover:bg-tractorCard border border-tractorBorder text-slate-400 hover:text-white text-xl font-bold cursor-pointer flex items-center justify-center leading-none">&times;</button>
+                <button type="button" id="btn-solar-subtab-battery" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeSolarSubTab === 'battery' ? 'bg-tractorPrimary text-white shadow' : 'text-slate-400 hover:text-white'}">
+                    🔋 Baterija ir Nord Pool
+                </button>
             </div>
+            ` : ''}
+
+            ${(!isSilo && !isSolar && !isRelay) ? `
+            <div class="flex items-center gap-1 bg-tractorBg p-1 rounded-xl border border-tractorBorder w-fit">
+                <button type="button" id="btn-subtab-control" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeModalSubTab === 'control' ? 'bg-tractorPrimary text-white shadow' : 'text-slate-400 hover:text-white'}">
+                    🎛️ Katilo Valdymas
+                </button>
+                <button type="button" id="btn-subtab-energy" class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${activeModalSubTab === 'energy' ? 'bg-tractorPrimary text-white shadow' : 'text-slate-400 hover:text-white'}">
+                    📊 Sąnaudos (kWh ir €)
+                </button>
+            </div>
+            ` : ''}
         </div>
 
-        <div id="subtab-content-container" class="flex-1 overflow-y-auto px-4 sm:px-6 py-4 pb-10 space-y-3.5">
+        <div id="subtab-content-container" class="flex-1 overflow-y-auto px-2.5 sm:px-4 py-3 pb-10 space-y-3">
             ${isSolar
                 ? (isHybridSolar && activeSolarSubTab === 'battery'
                     ? renderBatteryAutopilotTabHtml(dev, tel)
@@ -559,6 +763,10 @@ function renderDeviceControlPanel(currentUser) {
 
     document.getElementById('btn-sheet-close-control')?.addEventListener('click', () => {
         document.getElementById('daikin-control-sheet')?.classList.add('hidden');
+    });
+
+    document.getElementById('btn-sheet-rename-device')?.addEventListener('click', () => {
+        openRenameDeviceBottomSheet(dev);
     });
 
     document.getElementById('btn-sheet-refresh-now')?.addEventListener('click', async () => {
@@ -710,6 +918,20 @@ async function executeSolarBatteryCommand(currentUser, cmdPayload, successMsg) {
 async function executeSiloCommand(currentUser, cmdPayload, successMsg) {
     if (!currentUser || !selectedDevice) return;
     showBottomToast("Siunčiama komanda į Shelly relę (~2 sek.)... 📡", "info");
+
+    // Išsaugome paskutinį pasirinktą režimą ('pulse' arba 'switch'), kad įrenginių sąrašas rodytų tinkamą greitąjį mygtuką
+    if (cmdPayload.lastActionMode) {
+        if (!selectedDevice.config) selectedDevice.config = {};
+        selectedDevice.config.lastActionMode = cmdPayload.lastActionMode;
+        if (cmdPayload.lastActionMode === 'pulse' && cmdPayload.timerSec) {
+            selectedDevice.config.pulseSeconds = cmdPayload.timerSec;
+        }
+        db.collection("user_smart_devices").doc(selectedDevice.id).update({
+            "config.lastActionMode": cmdPayload.lastActionMode,
+            ...(cmdPayload.lastActionMode === 'pulse' && cmdPayload.timerSec ? { "config.pulseSeconds": cmdPayload.timerSec } : {})
+        }).catch(() => {});
+    }
+
     try {
         const res = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/controlShellySilo", {
             method: "POST",
@@ -723,6 +945,11 @@ async function executeSiloCommand(currentUser, cmdPayload, successMsg) {
         if (data && data.success) {
             selectedDevice.telemetry = { ...selectedDevice.telemetry, ...data.telemetry };
             renderDeviceControlPanel(currentUser);
+            const listEl = document.getElementById('smart-devices-list');
+            if (listEl) {
+                listEl.innerHTML = renderDevicesListHtml();
+                bindListCardEvents(currentUser);
+            }
             showBottomToast(successMsg || "Komanda įvykdyta! ✅");
         } else {
             showBottomToast("Shelly atsakymas: " + (data.error || "Nepavyko"), "error");
