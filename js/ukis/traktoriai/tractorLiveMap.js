@@ -1,4 +1,6 @@
 // js/traktoriai/tractorLiveMap.js
+import { db } from '../../core/firebase.js';
+import { showBottomToast } from '../../core/ui.js';
 import { switchTractorSubTab } from './tractorsTab.js';
 
 let tractorMap = null;
@@ -12,6 +14,35 @@ let simWaypointIdx = 0;
 let simProgress = 0;
 let simTrailCoords = [];
 let localFieldsRef = [];
+
+let historyPlaybackTimer = null;
+let loadedHistoryPoints = [];
+let isViewingHistoryMode = false;
+let calendarState = {
+    selectedDateStr: '',
+    viewYear: 2026,
+    viewMonth: 11, // 0-11
+    availableDaysMap: {}
+};
+
+const LT_MONTH_NAMES = [
+    'Sausis', 'Vasaris', 'Kovas', 'Balandis', 'Gegužė', 'Birželis',
+    'Liepa', 'Rugpjūtis', 'Rugsėjis', 'Spalis', 'Lapkritis', 'Gruodis'
+];
+
+function getTodayYMD() {
+    const d = new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Vilnius',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(d);
+    const y = parts.find(p => p.type === 'year')?.value || d.getFullYear();
+    const m = parts.find(p => p.type === 'month')?.value || String(d.getMonth() + 1).padStart(2, '0');
+    const day = parts.find(p => p.type === 'day')?.value || String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
 
 const TEST_DEERE_UNIT = {
     id: "jd_8r_370",
@@ -54,6 +85,10 @@ export function stopLiveTractorSimulation() {
         clearInterval(simTimer);
         simTimer = null;
     }
+    if (historyPlaybackTimer) {
+        clearInterval(historyPlaybackTimer);
+        historyPlaybackTimer = null;
+    }
 }
 
 function getActiveFleetList(realMachines = []) {
@@ -61,7 +96,6 @@ function getActiveFleetList(realMachines = []) {
         return realMachines.map(m => {
             const isComb = (m.category || '').toLowerCase().includes('combine') || (m.name || '').toLowerCase().includes('s7') || (m.name || '').toLowerCase().includes('kombain');
 
-            // 📡 JURGISAGRO UNIVERSALUS GPS (TELTONIKA FMC920 / BELARUS / MTZ / ZETOR)
             // 📡 JURGISAGRO UNIVERSALUS GPS (TELTONIKA FMC920 / BELARUS / MTZ / ZETOR)
             if (m.isJurgisGps) {
                 const realSpeed = Number(m.speedKmh ?? 0);
@@ -75,6 +109,8 @@ function getActiveFleetList(realMachines = []) {
                     id: m.id,
                     imei: m.imei || '',
                     isJurgisGps: true,
+                    wiringMode: m.wiringMode || '2wire',
+                    category: isComb ? 'Combine' : 'Tractor',
                     name: m.name || 'Belarus MTZ',
                     brandBadge: "📡 Teltonika 4G GPS",
                     terminalName: "JurgisAgro GPS • Teltonika FMC920",
@@ -176,21 +212,34 @@ function formatGpsTimestamp(ts) {
     try {
         const d = new Date(ts);
         if (isNaN(d.getTime())) return 'Gyvas signalas';
-        return d.toLocaleString('lt-LT', {
+        const ymd = formatDateObjToYMD(d);
+        const timeStr = d.toLocaleTimeString('lt-LT', {
             timeZone: 'Europe/Vilnius',
-            month: '2-digit',
-            day: '2-digit',
             hour: '2-digit',
             minute: '2-digit',
             second: '2-digit'
         });
+        return `${ymd} ${timeStr}`;
     } catch (e) {
         return 'Gyvas signalas';
     }
 }
 
+function formatDateObjToYMD(d) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Vilnius',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(d);
+    const y = parts.find(p => p.type === 'year')?.value || d.getFullYear();
+    const m = parts.find(p => p.type === 'month')?.value || '01';
+    const day = parts.find(p => p.type === 'day')?.value || '01';
+    return `${y}-${m}-${day}`;
+}
+
 function renderRightCockpitPanelHtml(unit) {
-    // 📡 1. TIKRAS TELTONIKA FMC920 / JURGISAGRO GPS PULTAS (BE FAKE ADBLUE IR 580L BAKO!)
+    // 📡 1. TIKRAS TELTONIKA FMC920 / JURGISAGRO GPS PULTAS
     if (unit.isJurgisGps) {
         const vMeta = getVoltageStatusMeta(unit.batteryVolts);
         const loc = unit.realLocation;
@@ -373,6 +422,7 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
         `;
     }
     const primaryFieldName = userFields[0]?.name || "Laukas 010541-7197";
+    const todayYmd = getTodayYMD();
 
     const cardsHtml = fleet.map((unit, idx) => {
         const assignedField = userFields[idx % Math.max(1, userFields.length)]?.name || primaryFieldName;
@@ -439,8 +489,14 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
                         <button type="button" data-open-cockpit="${unit.id}" data-field-idx="${idx % Math.max(1, userFields.length)}" class="btn-open-unit-cockpit flex-1 h-11 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg flex items-center justify-center gap-1.5 transition cursor-pointer">
                             <span>📡</span> <span>GPS Žemėlapis ir Pultas →</span>
                         </button>
-                        <button type="button" data-order-unit="${unit.name}" class="btn-quick-unit-order h-11 px-3.5 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer" style="color: var(--text-main);" title="Siųsti darbo užduotį šiai technikai">
+                        <button type="button" data-order-unit="${unit.name}" class="btn-quick-unit-order h-11 px-3 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer" style="color: var(--text-main);" title="Siųsti darbo užduotį šiai technikai">
                             📋 Užduotis
+                        </button>
+                        <button type="button" data-card-edit-jurgis="${unit.id}" class="btn-card-edit-jurgis h-11 px-3 bg-tractorBg hover:bg-tractorCard border border-tractorBorder text-amber-400 rounded-xl text-xs font-bold transition cursor-pointer" title="Redaguoti pavadinimą, modelį, moto-valandas">
+                            ✏️
+                        </button>
+                        <button type="button" data-card-del-jurgis="${unit.id}" data-card-del-name="${unit.name}" class="btn-card-del-jurgis h-11 px-3 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/30 rounded-xl text-xs font-bold transition cursor-pointer" title="Pašalinti traktorių">
+                            🗑️
                         </button>
                     </div>
                 </div>
@@ -574,9 +630,9 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
                 <!-- 2 BLOKAI: KAIRĖJE DIDELIS ŽEMĖLAPIS (1.75fr), DEŠINĖJE KOMPAKTIŠKAS 390px MONITORIUS -->
                 <div class="cockpit-split-grid">
                     
-                    <!-- 1 VAIZDELIS: DIDELIS PALYDOVINIS ŽEMĖLAPIS -->
-                    <div class="bg-tractorBg border-2 border-tractorBorder rounded-2xl overflow-hidden shadow-xl flex flex-col">
-                        <div class="bg-tractorSurface border-b border-tractorBorder px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono shrink-0">
+                    <!-- 1 VAIZDELIS: DIDELIS PALYDOVINIS ŽEMĖLAPIS + ISTORIJOS VALDIKLIS -->
+                    <div class="bg-tractorBg border-2 border-tractorBorder rounded-2xl shadow-xl flex flex-col">
+                        <div class="bg-tractorSurface border-b border-tractorBorder rounded-t-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono shrink-0">
                             <div class="flex items-center gap-3">
                                 <span class="text-green-400 font-bold" id="hud-gps-coords">📍 55.28850, 23.97450</span>
                                 <span class="text-slate-400">|</span>
@@ -588,12 +644,152 @@ export function renderTractorFleetCardsSection(realMachines = [], userFields = [
                             </div>
                         </div>
 
-                        <div id="deere-live-map" style="width: 100%; flex: 1 1 auto; min-height: 520px; position: relative; z-index: 10; background: #0f1712;"></div>
+                        <div id="deere-live-map" style="width: 100%; flex: 1 1 auto; min-height: 480px; position: relative; z-index: 10; background: #0f1712;"></div>
+
+                        <!-- 📅 GPS ISTORIJOS IR PLAYBACK VALDIKLIS SU IŠŠOKANČIU YYYY-MM-DD KALENDORIUMI -->
+                        <div id="jurgis-history-bar" class="bg-tractorSurface border-t border-tractorBorder rounded-b-2xl px-4 py-3 hidden flex-col gap-2.5 text-xs shrink-0 relative">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex flex-wrap items-center gap-2 relative">
+                                    <span class="font-extrabold uppercase text-green-400">📅 Važiavimo Istorija:</span>
+
+                                    <!-- YYYY-MM-DD MYGTUKAS -->
+                                    <div class="relative">
+                                        <button type="button" id="btn-open-ymd-calendar" class="h-8 px-3 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-xs flex items-center gap-2 cursor-pointer transition" style="color: var(--text-main);">
+                                            <span>📆</span>
+                                            <span id="lbl-selected-ymd-date">${todayYmd}</span>
+                                            <span class="text-slate-400 text-[10px]">▾</span>
+                                        </button>
+                                        <input type="hidden" id="inp-gps-history-date" value="${todayYmd}">
+                                    </div>
+
+                                    <button type="button" id="btn-load-gps-history" class="h-8 px-3 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-lg text-[11px] uppercase cursor-pointer transition">
+                                        🔍 Rodyti maršrutą
+                                    </button>
+                                    <button type="button" id="btn-back-to-live-gps" class="h-8 px-2.5 bg-tractorBg hover:bg-tractorCard border border-tractorBorder text-green-400 font-bold rounded-lg text-[11px] cursor-pointer transition hidden">
+                                        🟢 Grįžti į Gyvą GPS
+                                    </button>
+                                </div>
+                                <div id="history-day-stats-badge" class="font-mono text-[11px] text-amber-400 font-bold">
+                                    Pasirinkite dieną maršrutui peržiūrėti
+                                </div>
+                            </div>
+
+                            <!-- PLAYBACK SLANKIKLIS (ATKURTI VAŽIAVIMĄ) -->
+                            <div id="history-playback-controls" class="hidden items-center gap-3 pt-1.5 border-t border-tractorBorder/50">
+                                <button type="button" id="btn-play-history-track" class="h-8 px-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-[11px] uppercase cursor-pointer shrink-0">
+                                    ▶️ Atkurti
+                                </button>
+                                <input type="range" id="slider-history-playback" min="0" max="100" value="0" class="w-full accent-tractorPrimary cursor-pointer h-2 bg-zinc-800 rounded-lg">
+                                <span id="lbl-history-playback-time" class="font-mono font-bold text-green-400 shrink-0 w-40 text-right">00:00:00 • 0.0 km/h</span>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- 2 VAIZDELIS: DINAMINIS KABINOS MONITORIUS (TELTONIKA GPS ARBA JOHN DEERE) -->
                     <div id="cockpit-telemetry-panel" class="bg-tractorBg border-2 border-tractorBorder rounded-2xl p-4 shadow-xl flex flex-col justify-between space-y-3"></div>
 
+                </div>
+            </div>
+
+            <!-- 📆 FIXED IŠŠOKANTIS YYYY-MM-DD KALENDORIUS (NIEKADA NENUKERPAMAS!) -->
+            <div id="ymd-calendar-popup" class="hidden" style="position: fixed; z-index: 99999; width: 280px; background: var(--bg-surface, #131c15); border: 2px solid #22c55e; border-radius: 16px; padding: 14px; box-shadow: 0 20px 50px rgba(0,0,0,0.9);">
+                <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 8px; margin-bottom: 8px;">
+                    <button type="button" id="cal-prev-month" style="width: 30px; height: 30px; border-radius: 8px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: #fff; font-weight: bold; cursor: pointer;">◀</button>
+                    <strong id="cal-month-year-label" class="font-oswald" style="font-size: 15px; text-transform: uppercase; letter-spacing: 0.05em; color: #fff;">Gruodis 2026</strong>
+                    <button type="button" id="cal-next-month" style="width: 30px; height: 30px; border-radius: 8px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: #fff; font-weight: bold; cursor: pointer;">▶</button>
+                </div>
+                <div style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; font-size: 11px; font-weight: 800; color: #94a3b8; margin-bottom: 6px;">
+                    <span>Pr</span><span>An</span><span>Tr</span><span>Kt</span><span>Pn</span><span>Št</span><span>Sk</span>
+                </div>
+                <div id="cal-days-grid" style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; font-size: 12px; font-family: monospace;"></div>
+                <div style="padding-top: 10px; margin-top: 8px; border-top: 1px solid rgba(255,255,255,0.12); display: flex; justify-content: space-between; align-items: center; font-size: 11px;">
+                    <button type="button" id="cal-btn-today" style="color: #4ade80; font-weight: 800; cursor: pointer; background: none; border: none;">Šiandien (${todayYmd})</button>
+                    <button type="button" id="cal-btn-close" style="color: #94a3b8; font-weight: 700; cursor: pointer; background: none; border: none;">Uždaryti ✕</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ✏️ BOTTOM SHEET: REDAGUOTI TRAKTORIAUS DUOMENIS IŠ TECHNIKOS PARKO KORTELĖS -->
+        <div id="sheet-card-edit-jurgis" class="fixed inset-0 bg-black/80 z-[10010] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm">
+            <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-tractorPrimary rounded-t-3xl rounded-b-none max-w-xl w-full shadow-2xl relative text-xs" style="max-height: 92dvh; display: flex; flex-direction: column; overflow: hidden;">
+                <div class="shrink-0 flex items-center justify-between border-b border-tractorBorder px-5 sm:px-6 pt-4 pb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="text-2xl">✏️</span>
+                        <div>
+                            <span class="text-[10px] font-black uppercase tracking-widest text-amber-400 block">JurgisAgro GPS • Technikos Nustatymai</span>
+                            <h3 class="font-oswald text-lg font-bold uppercase" style="color: var(--text-main);">Redaguoti Traktoriaus Duomenis</h3>
+                        </div>
+                    </div>
+                    <button type="button" id="btn-close-card-edit-sheet" class="text-slate-400 hover:text-white text-2xl font-bold cursor-pointer leading-none p-1">&times;</button>
+                </div>
+
+                <form id="form-card-edit-jurgis" style="display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden;">
+                    <input type="hidden" id="card-edit-doc-id">
+
+                    <div class="px-5 sm:px-6 py-4 space-y-3" style="flex: 1 1 auto; overflow-y: auto;">
+                        <div class="p-3 bg-tractorBg border border-tractorBorder rounded-xl flex items-center justify-between">
+                            <span class="text-slate-400">Trekerio IMEI kodas:</span>
+                            <strong id="card-edit-imei-label" class="font-mono text-green-400">---</strong>
+                        </div>
+
+                        <div class="space-y-1">
+                            <label class="font-bold uppercase text-slate-300 block">1. Traktoriaus pavadinimas ūkyje *</label>
+                            <input id="card-edit-name" type="text" required placeholder="Pvz.: Belarus MTZ-82.1 arba Valtra T234" class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
+                        </div>
+
+                        <div class="space-y-1">
+                            <label class="font-bold uppercase text-slate-300 block">2. Modelis ir Galia (AG)</label>
+                            <input id="card-edit-model" type="text" placeholder="Pvz.: MTZ-82.1 (82 AG)" class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div class="space-y-1">
+                                <label class="font-bold uppercase text-slate-300 block">3. Technikos kategorija</label>
+                                <select id="card-edit-category" class="w-full h-11 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                                    <option value="Tractor">🚜 Traktorius</option>
+                                    <option value="Combine">🌾 Javų kombainas</option>
+                                </select>
+                            </div>
+                            <div class="space-y-1">
+                                <label class="font-bold uppercase text-amber-400 block">4. Moto-valandos (h)</label>
+                                <input id="card-edit-hours" type="number" step="0.1" min="0" class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-amber-400 rounded-xl px-3 font-mono font-bold text-amber-400 outline-none">
+                            </div>
+                        </div>
+
+                        <div class="space-y-1">
+                            <label class="font-bold uppercase text-green-400 block">5. Laidų pajungimo schema traktoriuje</label>
+                            <select id="card-edit-wiring" class="w-full h-11 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                                <option value="2wire">⚡ 2 laidai (+ ir - prie akumuliatoriaus • Degimas pagal ≥12.8 V)</option>
+                                <option value="3wire">🔑 3 laidai (su geltonu DIN1 degimo laidu)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="shrink-0 px-5 sm:px-6 py-3.5 border-t border-tractorBorder bg-tractorSurface flex gap-2.5">
+                        <button type="button" id="btn-cancel-card-edit-sheet" class="flex-1 h-11 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl font-bold uppercase cursor-pointer" style="color: var(--text-main);">Atšaukti</button>
+                        <button type="submit" id="btn-save-card-edit-sheet" style="background-color: #2E7D32; color: #FFFFFF;" class="flex-1 h-11 hover:opacity-90 font-extrabold rounded-xl text-xs uppercase tracking-wider shadow cursor-pointer transition">💾 Išsaugoti</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- 🗑️ BOTTOM SHEET: PAŠALINTI TRAKTORIŲ IŠ TECHNIKOS PARKO KORTELĖS -->
+        <div id="sheet-card-del-jurgis" class="fixed inset-0 bg-black/80 z-[10011] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm">
+            <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-red-500 rounded-t-3xl rounded-b-none max-w-xl w-full shadow-2xl relative text-xs p-5 sm:p-6 space-y-4">
+                <div class="flex items-center justify-between border-b border-tractorBorder pb-3">
+                    <div class="flex items-center gap-2.5">
+                        <span class="text-2xl">🗑️</span>
+                        <h3 class="font-oswald text-lg font-bold uppercase text-red-400">Pašalinti GPS Traktorių?</h3>
+                    </div>
+                    <button type="button" id="btn-close-card-del-sheet" class="text-slate-400 hover:text-white text-2xl font-bold cursor-pointer leading-none p-1">&times;</button>
+                </div>
+                <p class="text-slate-300 leading-relaxed">
+                    Ar tikrai norite pašalinti techniką <strong id="card-del-tractor-name" class="text-white">---</strong> iš savo technikos parko ir JurgisAgro GPS sąrašo?
+                </p>
+                <input type="hidden" id="card-del-doc-id">
+                <div class="flex gap-2.5 pt-2">
+                    <button type="button" id="btn-cancel-card-del-sheet" class="flex-1 h-11 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl font-bold uppercase cursor-pointer" style="color: var(--text-main);">Atšaukti</button>
+                    <button type="button" id="btn-confirm-card-del-sheet" class="flex-1 h-11 bg-red-600 hover:bg-red-500 text-white font-extrabold rounded-xl uppercase tracking-wider shadow cursor-pointer transition">🗑️ Taip, pašalinti</button>
                 </div>
             </div>
         </div>
@@ -619,10 +815,110 @@ export function bindFleetCardsEvents(userFields = [], realMachines = []) {
                 fieldName: localFieldsRef[fIdx]?.name || "Laukas"
             };
             activeFieldIndex = fIdx;
+            isViewingHistoryMode = false;
 
             openCockpitBottomSheet(activeUnit, activeFieldIndex);
         });
     });
+
+    // ✏️ KORTELĖS REDAGAVIMO BOTTOM SHEET
+    const editSheet = document.getElementById('sheet-card-edit-jurgis');
+    const closeEditSheet = () => editSheet?.classList.add('hidden');
+    document.getElementById('btn-close-card-edit-sheet')?.addEventListener('click', closeEditSheet);
+    document.getElementById('btn-cancel-card-edit-sheet')?.addEventListener('click', closeEditSheet);
+    editSheet?.addEventListener('click', (e) => { if (e.target === editSheet) closeEditSheet(); });
+
+    document.querySelectorAll('.btn-card-edit-jurgis').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const docId = btn.getAttribute('data-card-edit-jurgis');
+            const target = fleet.find(u => u.id === docId);
+            if (!target || !editSheet) return;
+
+            document.getElementById('card-edit-doc-id').value = target.id;
+            document.getElementById('card-edit-imei-label').textContent = target.imei || '---';
+            document.getElementById('card-edit-name').value = target.name || '';
+            document.getElementById('card-edit-model').value = target.model || '';
+            document.getElementById('card-edit-category').value = target.category === 'Combine' || target.icon === '🌾' ? 'Combine' : 'Tractor';
+            document.getElementById('card-edit-hours').value = Number(target.engineHours || 0).toFixed(1);
+            document.getElementById('card-edit-wiring').value = target.wiringMode === '3wire' ? '3wire' : '2wire';
+
+            editSheet.classList.remove('hidden');
+        });
+    });
+
+    const editForm = document.getElementById('form-card-edit-jurgis');
+    if (editForm) {
+        editForm.onsubmit = async (e) => {
+            e.preventDefault();
+            const docId = document.getElementById('card-edit-doc-id')?.value;
+            const newName = document.getElementById('card-edit-name')?.value.trim();
+            const newModel = document.getElementById('card-edit-model')?.value.trim() || 'Traktorius';
+            const newCat = document.getElementById('card-edit-category')?.value || 'Tractor';
+            const newHours = parseFloat(document.getElementById('card-edit-hours')?.value || '0');
+            const newWiring = document.getElementById('card-edit-wiring')?.value || '2wire';
+
+            if (!docId || !newName) return;
+
+            const saveBtn = document.getElementById('btn-save-card-edit-sheet');
+            if (saveBtn) saveBtn.textContent = "⏳ Saugoma...";
+
+            try {
+                const isComb = newCat === 'Combine';
+                await db.collection("user_smart_devices").doc(docId).update({
+                    name: newName,
+                    model: newModel,
+                    category: isComb ? 'Combine' : 'Tractor',
+                    icon: isComb ? '🌾' : '🚜',
+                    wiringMode: newWiring,
+                    "telemetry.engineHours": newHours
+                });
+                closeEditSheet();
+                showBottomToast(`✅ Technikos „${newName}“ duomenys atnaujinti!`);
+            } catch (err) {
+                showBottomToast("Klaida išsaugant: " + err.message, "error");
+            } finally {
+                if (saveBtn) saveBtn.textContent = "💾 Išsaugoti";
+            }
+        };
+    }
+
+    // 🗑️ KORTELĖS ŠALINIMO BOTTOM SHEET
+    const delSheet = document.getElementById('sheet-card-del-jurgis');
+    const closeDelSheet = () => delSheet?.classList.add('hidden');
+    document.getElementById('btn-close-card-del-sheet')?.addEventListener('click', closeDelSheet);
+    document.getElementById('btn-cancel-card-del-sheet')?.addEventListener('click', closeDelSheet);
+    delSheet?.addEventListener('click', (e) => { if (e.target === delSheet) closeDelSheet(); });
+
+    document.querySelectorAll('.btn-card-del-jurgis').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const docId = btn.getAttribute('data-card-del-jurgis');
+            const tName = btn.getAttribute('data-card-del-name') || 'Traktorius';
+            if (!delSheet) return;
+            document.getElementById('card-del-doc-id').value = docId;
+            document.getElementById('card-del-tractor-name').textContent = `„${tName}“`;
+            delSheet.classList.remove('hidden');
+        });
+    });
+
+    const confirmDelBtn = document.getElementById('btn-confirm-card-del-sheet');
+    if (confirmDelBtn) {
+        confirmDelBtn.onclick = async () => {
+            const docId = document.getElementById('card-del-doc-id')?.value;
+            if (!docId) return;
+            confirmDelBtn.textContent = "⏳ Šalinama...";
+            try {
+                await db.collection("user_smart_devices").doc(docId).delete();
+                closeDelSheet();
+                showBottomToast("🗑️ Traktorius pašalintas iš technikos parko!");
+            } catch (err) {
+                showBottomToast("Klaida šalinant: " + err.message, "error");
+            } finally {
+                confirmDelBtn.textContent = "🗑️ Taip, pašalinti";
+            }
+        };
+    }
 
     document.querySelectorAll('.btn-quick-unit-order').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -633,6 +929,8 @@ export function bindFleetCardsEvents(userFields = [], realMachines = []) {
 
     const closeSheet = () => {
         stopLiveTractorSimulation();
+        isViewingHistoryMode = false;
+        document.getElementById('ymd-calendar-popup')?.classList.add('hidden');
         sheet?.classList.add('hidden');
     };
 
@@ -678,11 +976,369 @@ function openCockpitBottomSheet(unit, fieldIdx) {
         rightPanelEl.innerHTML = renderRightCockpitPanelHtml(unit);
     }
 
+    setupJurgisHistoryControls(unit);
+
     sheet.classList.remove('hidden');
 
     setTimeout(() => {
         initSheetMap(fieldIdx);
     }, 100);
+}
+
+function renderPopupCalendarGrid(onSelectDateCallback) {
+    const gridEl = document.getElementById('cal-days-grid');
+    const titleEl = document.getElementById('cal-month-year-label');
+    if (!gridEl || !titleEl) return;
+
+    const y = calendarState.viewYear;
+    const m = calendarState.viewMonth;
+    titleEl.textContent = `${LT_MONTH_NAMES[m]} ${y}`;
+
+    const firstDayOfMonth = new Date(y, m, 1).getDay();
+    const startOffset = (firstDayOfMonth + 6) % 7;
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const todayStr = getTodayYMD();
+
+    let html = '';
+    for (let i = 0; i < startOffset; i++) {
+        html += `<div style="height: 32px;"></div>`;
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+        const ymd = `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const isSelected = ymd === calendarState.selectedDateStr;
+        const isToday = ymd === todayStr;
+        const hasTrack = !!calendarState.availableDaysMap[ymd];
+
+        let btnStyle = 'height: 32px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; position: relative; font-size: 12px; ';
+        if (isSelected) {
+            btnStyle += 'background: #16a34a; color: #ffffff; font-weight: 900; border: 1.5px solid #4ade80;';
+        } else if (hasTrack) {
+            btnStyle += 'background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.5); font-weight: 800;';
+        } else if (isToday) {
+            btnStyle += 'background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid #f59e0b; font-weight: 800;';
+        } else {
+            btnStyle += 'background: rgba(255, 255, 255, 0.04); color: #cbd5e1; border: 1px solid transparent;';
+        }
+
+        html += `
+            <button type="button" data-cal-ymd="${ymd}" style="${btnStyle}" title="${hasTrack ? `Važiuota: ${calendarState.availableDaysMap[ymd].distanceKm || 0} km` : ymd}">
+                <span>${day}</span>
+                ${hasTrack ? `<span style="width: 4px; height: 4px; border-radius: 50%; background: #4ade80; position: absolute; bottom: 2px;"></span>` : ''}
+            </button>
+        `;
+    }
+
+    gridEl.innerHTML = html;
+
+    gridEl.querySelectorAll('[data-cal-ymd]').forEach(btn => {
+        btn.onclick = (e) => {
+            e.stopPropagation();
+            const chosenYmd = btn.getAttribute('data-cal-ymd');
+            if (chosenYmd && typeof onSelectDateCallback === 'function') {
+                onSelectDateCallback(chosenYmd);
+            }
+        };
+    });
+}
+
+function positionCalendarPopupAboveButton(btnEl, popupEl) {
+    if (!btnEl || !popupEl) return;
+    const rect = btnEl.getBoundingClientRect();
+    const popupHeight = 290;
+    let topPx = rect.top - popupHeight - 8;
+    if (topPx < 12) {
+        topPx = rect.bottom + 8;
+    }
+    let leftPx = rect.left;
+    if (leftPx + 285 > window.innerWidth) {
+        leftPx = Math.max(10, window.innerWidth - 295);
+    }
+    popupEl.style.top = `${topPx}px`;
+    popupEl.style.left = `${leftPx}px`;
+}
+
+function setupJurgisHistoryControls(unit) {
+    const bar = document.getElementById('jurgis-history-bar');
+    const dateInp = document.getElementById('inp-gps-history-date');
+    const dateBtn = document.getElementById('btn-open-ymd-calendar');
+    const dateLbl = document.getElementById('lbl-selected-ymd-date');
+    const calPopup = document.getElementById('ymd-calendar-popup');
+    const calPrevBtn = document.getElementById('cal-prev-month');
+    const calNextBtn = document.getElementById('cal-next-month');
+    const calTodayBtn = document.getElementById('cal-btn-today');
+    const calCloseBtn = document.getElementById('cal-btn-close');
+
+    const loadBtn = document.getElementById('btn-load-gps-history');
+    const liveBtn = document.getElementById('btn-back-to-live-gps');
+    const statsBadge = document.getElementById('history-day-stats-badge');
+    const playBox = document.getElementById('history-playback-controls');
+    const playBtn = document.getElementById('btn-play-history-track');
+    const slider = document.getElementById('slider-history-playback');
+    const timeLbl = document.getElementById('lbl-history-playback-time');
+    const legendEl = document.getElementById('hud-map-legend');
+
+    if (!bar) return;
+    if (historyPlaybackTimer) {
+        clearInterval(historyPlaybackTimer);
+        historyPlaybackTimer = null;
+    }
+
+    if (!unit.isJurgisGps || !unit.imei) {
+        bar.classList.add('hidden');
+        bar.classList.remove('flex');
+        return;
+    }
+
+    bar.classList.remove('hidden');
+    bar.classList.add('flex');
+    playBox?.classList.add('hidden');
+    playBox?.classList.remove('flex');
+    liveBtn?.classList.add('hidden');
+    calPopup?.classList.add('hidden');
+    if (statsBadge) statsBadge.textContent = "Pasirinkite dieną (YYYY-MM-DD) maršrutui peržiūrėti";
+
+    const todayStr = getTodayYMD();
+    calendarState.selectedDateStr = todayStr;
+    const [initY, initM] = todayStr.split('-').map(Number);
+    calendarState.viewYear = initY;
+    calendarState.viewMonth = initM - 1;
+    calendarState.availableDaysMap = {};
+
+    if (dateInp) dateInp.value = todayStr;
+    if (dateLbl) dateLbl.textContent = todayStr;
+
+    const setDateAndLoad = (ymdStr, autoTriggerLoad = true) => {
+        calendarState.selectedDateStr = ymdStr;
+        const [y, m] = ymdStr.split('-').map(Number);
+        calendarState.viewYear = y;
+        calendarState.viewMonth = m - 1;
+        if (dateInp) dateInp.value = ymdStr;
+        if (dateLbl) dateLbl.textContent = ymdStr;
+        calPopup?.classList.add('hidden');
+        renderPopupCalendarGrid(setDateAndLoad);
+        if (autoTriggerLoad && loadBtn) loadBtn.click();
+    };
+
+    renderPopupCalendarGrid(setDateAndLoad);
+
+    if (dateBtn) {
+        dateBtn.onclick = (e) => {
+            e.stopPropagation();
+            const isHidden = calPopup?.classList.contains('hidden');
+            if (isHidden) {
+                calPopup?.classList.remove('hidden');
+                renderPopupCalendarGrid(setDateAndLoad);
+                positionCalendarPopupAboveButton(dateBtn, calPopup);
+            } else {
+                calPopup?.classList.add('hidden');
+            }
+        };
+    }
+
+    if (calPrevBtn) {
+        calPrevBtn.onclick = (e) => {
+            e.stopPropagation();
+            calendarState.viewMonth--;
+            if (calendarState.viewMonth < 0) {
+                calendarState.viewMonth = 11;
+                calendarState.viewYear--;
+            }
+            renderPopupCalendarGrid(setDateAndLoad);
+        };
+    }
+
+    if (calNextBtn) {
+        calNextBtn.onclick = (e) => {
+            e.stopPropagation();
+            calendarState.viewMonth++;
+            if (calendarState.viewMonth > 11) {
+                calendarState.viewMonth = 0;
+                calendarState.viewYear++;
+            }
+            renderPopupCalendarGrid(setDateAndLoad);
+        };
+    }
+
+    if (calTodayBtn) {
+        calTodayBtn.onclick = (e) => {
+            e.stopPropagation();
+            setDateAndLoad(getTodayYMD(), true);
+        };
+    }
+
+    if (calCloseBtn) {
+        calCloseBtn.onclick = (e) => {
+            e.stopPropagation();
+            calPopup?.classList.add('hidden');
+        };
+    }
+
+    const moveTractorToHistoryPoint = (idx) => {
+        const pt = loadedHistoryPoints[idx];
+        if (!pt) return;
+        const [unixSec, lat, lng, spd] = pt;
+        const timeStr = new Date(unixSec * 1000).toLocaleTimeString('lt-LT', { timeZone: 'Europe/Vilnius' });
+
+        activeUnit.lat = lat;
+        activeUnit.lng = lng;
+
+        if (tractorMarker) {
+            tractorMarker.setLatLng([lat, lng]);
+            tractorMarker.setIcon(createTractorMapIcon(unit.name, spd));
+        }
+        if (timeLbl) {
+            timeLbl.textContent = `🕒 ${timeStr} • ${Number(spd).toFixed(1)} km/h`;
+        }
+        const hudCoords = document.getElementById('hud-gps-coords');
+        if (hudCoords) hudCoords.textContent = `📍 ${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`;
+        const hudSpeed = document.getElementById('hud-speed');
+        if (hudSpeed) hudSpeed.innerHTML = `${Number(spd).toFixed(1)} <span class="text-xs font-sans font-bold text-slate-400">km/h</span>`;
+    };
+
+    if (loadBtn) {
+        loadBtn.onclick = async () => {
+            const selectedDate = dateInp?.value || calendarState.selectedDateStr;
+            if (!selectedDate) return;
+
+            if (historyPlaybackTimer) {
+                clearInterval(historyPlaybackTimer);
+                historyPlaybackTimer = null;
+                if (playBtn) playBtn.textContent = "▶️ Atkurti";
+            }
+
+            if (statsBadge) statsBadge.textContent = `⏳ Kraunamas ${selectedDate} maršrutas...`;
+            try {
+                const res = await fetch(`https://us-central1-neighborpm-b9968.cloudfunctions.net/getJurgisGpsHistory?imei=${encodeURIComponent(unit.imei)}&date=${encodeURIComponent(selectedDate)}`);
+                const data = await res.json();
+
+                if (data.daysSummary) {
+                    calendarState.availableDaysMap = { ...calendarState.availableDaysMap, ...data.daysSummary };
+                    renderPopupCalendarGrid(setDateAndLoad);
+                }
+
+                loadedHistoryPoints = data.points || [];
+                const daySum = data.daysSummary?.[selectedDate];
+
+                if (loadedHistoryPoints.length === 0) {
+                    if (statsBadge) statsBadge.textContent = `⚪ ${selectedDate}: Šią dieną įrašytų judėjimo taškų nėra (0 km).`;
+                    playBox?.classList.add('hidden');
+                    playBox?.classList.remove('flex');
+                    return;
+                }
+
+                isViewingHistoryMode = true;
+                const distKm = Number(daySum?.distanceKm ?? activeUnit.distanceKm ?? 0).toFixed(2);
+                const engH = Number(daySum?.engineHours ?? 0).toFixed(1);
+                if (statsBadge) {
+                    statsBadge.textContent = `✅ ${selectedDate}: Nuvažiuota ${distKm} km • Dirbta ${engH} val. (${loadedHistoryPoints.length} tašk.)`;
+                }
+                if (legendEl) {
+                    legendEl.textContent = `Istorinis maršrutas (${selectedDate} • ${distKm} km)`;
+                }
+
+                const latLngs = loadedHistoryPoints.map(p => [p[1], p[2]]);
+                if (tractorTrailPolyline) {
+                    tractorTrailPolyline.setLatLngs(latLngs);
+                    tractorTrailPolyline.setStyle({ color: '#F59E0B', weight: 5 });
+                }
+                if (tractorMap && latLngs.length > 0) {
+                    tractorMap.invalidateSize();
+                    if (latLngs.length > 1) {
+                        tractorMap.fitBounds(L.latLngBounds(latLngs), { padding: [35, 35], maxZoom: 18 });
+                    } else {
+                        tractorMap.setView(latLngs[0], 17);
+                    }
+                }
+
+                liveBtn?.classList.remove('hidden');
+                playBox?.classList.remove('hidden');
+                playBox?.classList.add('flex');
+
+                if (slider) {
+                    slider.max = Math.max(0, loadedHistoryPoints.length - 1);
+                    slider.value = Math.max(0, loadedHistoryPoints.length - 1);
+                }
+                moveTractorToHistoryPoint(loadedHistoryPoints.length - 1);
+            } catch (err) {
+                if (statsBadge) statsBadge.textContent = "❌ Klaida kraunant istoriją: " + err.message;
+            }
+        };
+    }
+
+    if (slider) {
+        slider.oninput = () => {
+            if (historyPlaybackTimer) {
+                clearInterval(historyPlaybackTimer);
+                historyPlaybackTimer = null;
+                if (playBtn) playBtn.textContent = "▶️ Atkurti";
+            }
+            moveTractorToHistoryPoint(parseInt(slider.value, 10) || 0);
+        };
+    }
+
+    if (playBtn) {
+        playBtn.onclick = () => {
+            if (historyPlaybackTimer) {
+                clearInterval(historyPlaybackTimer);
+                historyPlaybackTimer = null;
+                playBtn.textContent = "▶️ Atkurti";
+                return;
+            }
+            if (loadedHistoryPoints.length === 0) return;
+
+            let curIdx = parseInt(slider?.value || '0', 10);
+            if (curIdx >= loadedHistoryPoints.length - 1) curIdx = 0;
+
+            playBtn.textContent = "⏸️ Pauzė";
+            historyPlaybackTimer = setInterval(() => {
+                if (curIdx >= loadedHistoryPoints.length) {
+                    clearInterval(historyPlaybackTimer);
+                    historyPlaybackTimer = null;
+                    playBtn.textContent = "▶️ Atkurti";
+                    return;
+                }
+                if (slider) slider.value = curIdx;
+                moveTractorToHistoryPoint(curIdx);
+                curIdx++;
+            }, 120);
+        };
+    }
+
+    if (liveBtn) {
+        liveBtn.onclick = () => {
+            isViewingHistoryMode = false;
+            if (historyPlaybackTimer) {
+                clearInterval(historyPlaybackTimer);
+                historyPlaybackTimer = null;
+                if (playBtn) playBtn.textContent = "▶️ Atkurti";
+            }
+            playBox?.classList.add('hidden');
+            playBox?.classList.remove('flex');
+            liveBtn.classList.add('hidden');
+
+            const loc = activeUnit.realLocation;
+            if (loc && loc.lat && loc.lng) {
+                activeUnit.lat = loc.lat;
+                activeUnit.lng = loc.lng;
+                const liveTrail = (loc.trail && loc.trail.length > 0) ? loc.trail : [[loc.lat, loc.lng]];
+                if (tractorTrailPolyline) {
+                    tractorTrailPolyline.setStyle({ color: '#4ADE80', weight: 6 });
+                    tractorTrailPolyline.setLatLngs(liveTrail);
+                }
+                if (tractorMarker) {
+                    tractorMarker.setLatLng([loc.lat, loc.lng]);
+                    tractorMarker.setIcon(createTractorMapIcon(activeUnit.name, activeUnit.speedKmh));
+                }
+                if (tractorMap) {
+                    tractorMap.setView([loc.lat, loc.lng], 16, { animate: true });
+                }
+            }
+            if (legendEl) legendEl.textContent = 'Gyvas GPS maršrutas (Teltonika 4G LTE)';
+            if (statsBadge) statsBadge.textContent = '🟢 Rodomas gyvas GPS maršrutas';
+            updateCockpitHud();
+        };
+    }
 }
 
 function initSheetMap(fieldIdx) {
@@ -991,6 +1647,8 @@ function updateCockpitHud() {
 export function liveUpdateOpenCockpitIfMatch(realMachines = []) {
     const sheet = document.getElementById('tractor-cockpit-bottom-sheet');
     if (!sheet || sheet.classList.contains('hidden') || !activeUnit) return;
+
+    if (isViewingHistoryMode) return;
 
     const fleet = getActiveFleetList(realMachines);
     const updated = fleet.find(u => u.id === activeUnit.id);

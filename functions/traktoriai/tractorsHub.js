@@ -22,6 +22,7 @@ const {
   confirmJurgisGpsDelivery,
   deleteJurgisGpsTracker,
   handleJurgisGpsWebhook,
+  getJurgisGpsTrackHistory,
 } = require("./jurgisGpsSync");
 
 /**
@@ -72,4 +73,5 @@ module.exports = {
   handleJurgisGpsWebhook,
   getAdminGpsUsersList,
   confirmJurgisGpsDelivery,
+  getJurgisGpsTrackHistory,
 };

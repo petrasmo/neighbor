@@ -10,6 +10,24 @@ const OPERATOR_APN_MAP = {
   bite: "banga",
 };
 
+/**
+ * Grąžina griežtą YYYY-MM-DD datos formatą Lietuvos laiko juostoje (Europe/Vilnius)
+ */
+function formatVilniusYMD(msOrDate = Date.now()) {
+  const d = new Date(msOrDate);
+  if (isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Vilnius",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const y = parts.find((p) => p.type === "year")?.value || "2026";
+  const m = parts.find((p) => p.type === "month")?.value || "01";
+  const day = parts.find((p) => p.type === "day")?.value || "01";
+  return `${y}-${m}-${day}`;
+}
+
 function normalizeLtPhone(raw) {
   let digits = String(raw || "").replace(/[^0-9]/g, "");
   if (!digits) return "";
@@ -54,12 +72,7 @@ async function appendTrackPointToStorage(admin, imei, { nowMs, lat, lng, speedKm
   try {
     const bucket = admin.storage().bucket();
     const dt = new Date(nowMs);
-    const todayStr = dt.toLocaleDateString("lt-LT", {
-      timeZone: "Europe/Vilnius",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
+    const todayStr = formatVilniusYMD(nowMs);
     const monthStr = todayStr.slice(0, 7);
     const filePath = `tractor_tracks/${imei}/${monthStr}.json`;
     const file = bucket.file(filePath);
@@ -409,6 +422,95 @@ async function getUserJurgisGpsMachines(db, userId) {
   return list;
 }
 
+/**
+ * Grąžina traktoriaus pasirinkto mėnesio (arba dienos YYYY-MM-DD) GPS istoriją iš Cloud Storage
+ * su automatiniu Firestore trail atsarginiu variantu (fallback)
+ */
+async function getJurgisGpsTrackHistory(admin, imei, monthStr = null, dateStr = null) {
+  if (!imei) throw new Error("Trūksta IMEI kodo.");
+  const cleanImei = String(imei).trim().replace(/[^a-zA-Z0-9_-]/g, "");
+
+  const todayStr = formatVilniusYMD(Date.now());
+  const targetDate = dateStr || todayStr;
+  const targetMonth = monthStr || targetDate.slice(0, 7);
+
+  let monthData = { imei: cleanImei, month: targetMonth, daysSummary: {}, points: [] };
+
+  try {
+    const bucket = admin.storage().bucket();
+    const filePath = `tractor_tracks/${cleanImei}/${targetMonth}.json`;
+    const file = bucket.file(filePath);
+
+    const [exists] = await file.exists();
+    if (exists) {
+      const [content] = await file.download();
+      const parsed = JSON.parse(content.toString("utf-8"));
+      if (parsed) monthData = parsed;
+    }
+  } catch (storageErr) {
+    console.warn("Storage nuskaitymo įspėjimas:", storageErr.message);
+  }
+
+  const allPoints = Array.isArray(monthData.points) ? monthData.points : [];
+  let filteredPoints = allPoints;
+
+  if (dateStr) {
+    filteredPoints = allPoints.filter((pt) => {
+      if (!Array.isArray(pt) || !pt[0]) return false;
+      return formatVilniusYMD(pt[0] * 1000) === dateStr;
+    });
+  }
+
+  const daysSummary = monthData.daysSummary || {};
+
+  // Atsarginis šaltinis: jei Storage faile už tą dieną taškų nerasta, patikriname gyvą Firestore trail masyvą
+  if (filteredPoints.length === 0) {
+    try {
+      const devDoc = await admin.firestore().collection("user_smart_devices").doc(`jurgisgps_${cleanImei}`).get();
+      if (devDoc.exists) {
+        const d = devDoc.data();
+        const tel = d.telemetry || {};
+        const loc = tel.location || null;
+        const trail = Array.isArray(loc?.trail) ? loc.trail : [];
+        const lastPingDate = loc?.timestamp ? formatVilniusYMD(loc.timestamp) : todayStr;
+
+        if (trail.length > 0 && (!dateStr || dateStr === lastPingDate || dateStr === todayStr)) {
+          const baseSec = loc?.timestamp
+            ? Math.floor(new Date(loc.timestamp).getTime() / 1000)
+            : Math.floor(Date.now() / 1000);
+          const startSec = baseSec - trail.length * 15;
+
+          filteredPoints = trail.map((coords, idx) => [
+            startSec + idx * 15,
+            Number(coords[0]),
+            Number(coords[1]),
+            idx === trail.length - 1 ? Number(tel.speedKmh || 0) : 12.0,
+          ]);
+
+          if (!daysSummary[targetDate]) {
+            daysSummary[targetDate] = {
+              distanceKm: Number(tel.distanceKm || 0),
+              engineHours: Number(tel.engineHours || 0),
+              pointsCount: filteredPoints.length,
+            };
+          }
+        }
+      }
+    } catch (fsErr) {
+      console.warn("Firestore fallback įspėjimas:", fsErr.message);
+    }
+  }
+
+  return {
+    imei: cleanImei,
+    month: targetMonth,
+    selectedDate: targetDate,
+    availableDays: Object.keys(daysSummary).sort().reverse(),
+    daysSummary,
+    points: filteredPoints, // Formatas: [[unixSec, lat, lng, speedKmh], ...]
+  };
+}
+
 module.exports = {
   getAdminGpsUsersList,
   registerJurgisGpsTracker,
@@ -416,4 +518,5 @@ module.exports = {
   deleteJurgisGpsTracker,
   handleJurgisGpsWebhook,
   getUserJurgisGpsMachines,
+  getJurgisGpsTrackHistory,
 };

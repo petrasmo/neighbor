@@ -61,7 +61,7 @@ export function renderTractorBrandsHubSection(deereState, userFields, userData =
                         <button type="button" data-beacon-imei="${t.imei}" class="btn-toggle-phone-beacon px-3 py-1.5 rounded-lg font-extrabold text-[11px] cursor-pointer transition ${isBeaconing ? 'bg-amber-500 text-slate-950 animate-pulse' : 'bg-tractorPrimary text-white'}">
                             ${isBeaconing ? '⏹️ Stabdyti Telefono GPS' : '📱 Testuoti su Telefono GPS'}
                         </button>
-                        <button type="button" data-del-tracker="${t.id}" class="btn-delete-jurgis-tracker px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/30 rounded-lg font-bold cursor-pointer transition">🗑️</button>
+                        <button type="button" data-del-tracker="${t.id}" data-del-name="${t.name}" class="btn-delete-jurgis-tracker px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500 text-red-400 hover:text-white border border-red-500/30 rounded-lg font-bold cursor-pointer transition" title="Pašalinti trekerį">🗑️</button>
                     </div>
                 </div>`;
         }).join('');
@@ -380,6 +380,27 @@ export function renderTractorBrandsHubSection(deereState, userFields, userData =
                 </div>
             </div>
             ` : ''}
+
+            <!-- BOTTOM SHEET #3: 🗑️ PATVIRTINTI TREKERIO PAŠALINIMĄ -->
+            <div id="sheet-delete-jurgis-tractor" class="fixed inset-0 bg-black/80 z-[10008] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm">
+                <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-red-500 rounded-t-3xl rounded-b-none max-w-xl w-full shadow-2xl relative text-xs p-5 sm:p-6 space-y-4">
+                    <div class="flex items-center justify-between border-b border-tractorBorder pb-3">
+                        <div class="flex items-center gap-2.5">
+                            <span class="text-2xl">🗑️</span>
+                            <h3 class="font-oswald text-lg font-bold uppercase text-red-400">Pašalinti GPS Trekerį?</h3>
+                        </div>
+                        <button type="button" id="btn-close-delete-jurgis-sheet" class="text-slate-400 hover:text-white text-2xl font-bold cursor-pointer leading-none p-1">&times;</button>
+                    </div>
+                    <p class="text-slate-300 leading-relaxed">
+                        Ar tikrai norite pašalinti techniką <strong id="del-jgps-tractor-name" class="text-white">---</strong> iš JurgisAgro GPS sąrašo?
+                    </p>
+                    <input type="hidden" id="del-jgps-doc-id">
+                    <div class="flex gap-2.5 pt-2">
+                        <button type="button" id="btn-cancel-delete-jurgis-sheet" class="flex-1 h-11 bg-tractorBg hover:bg-tractorCard border border-tractorBorder rounded-xl font-bold uppercase cursor-pointer" style="color: var(--text-main);">Atšaukti</button>
+                        <button type="button" id="btn-confirm-delete-jurgis-sheet" class="flex-1 h-11 bg-red-600 hover:bg-red-500 text-white font-extrabold rounded-xl uppercase tracking-wider shadow cursor-pointer transition">🗑️ Taip, pašalinti</button>
+                    </div>
+                </div>
+            </div>
         </div>
     `;
 }
@@ -735,19 +756,44 @@ export function bindBrandsHubEvents(currentUser, deereState, userFields, onRefre
         }
     });
 
+    // BOTTOM SHEET #3: 🗑️ PAŠALINTI TREKERĮ (BE DIALOGO!)
+    const delSheet = document.getElementById('sheet-delete-jurgis-tractor');
+    const closeDelSheet = () => delSheet?.classList.add('hidden');
+    document.getElementById('btn-close-delete-jurgis-sheet')?.addEventListener('click', closeDelSheet);
+    document.getElementById('btn-cancel-delete-jurgis-sheet')?.addEventListener('click', closeDelSheet);
+    delSheet?.addEventListener('click', (e) => { if (e.target === delSheet) closeDelSheet(); });
+
     document.querySelectorAll('.btn-delete-jurgis-tracker').forEach(btn => {
         btn.onclick = () => {
             const docId = btn.getAttribute('data-del-tracker');
-            showDialog("Pašalinti GPS trekerį?", "Ar tikrai norite pašalinti šį traktorių iš JurgisAgro GPS sąrašo?", "🗑️", async () => {
-                await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/deleteJurgisGpsTracker", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ userId: currentUser.uid, docId })
-                });
-                showBottomToast("🗑️ Traktorius pašalintas.");
-                if (typeof onRefreshCallback === 'function') onRefreshCallback();
-            }, true);
+            const tName = btn.getAttribute('data-del-name') || 'Traktorius';
+            if (!delSheet) return;
+            document.getElementById('del-jgps-doc-id').value = docId;
+            document.getElementById('del-jgps-tractor-name').textContent = `„${tName}“`;
+            delSheet.classList.remove('hidden');
         };
+    });
+
+    document.getElementById('btn-confirm-delete-jurgis-sheet')?.addEventListener('click', async () => {
+        if (!currentUser) return;
+        const docId = document.getElementById('del-jgps-doc-id')?.value;
+        if (!docId) return;
+        const confirmBtn = document.getElementById('btn-confirm-delete-jurgis-sheet');
+        if (confirmBtn) confirmBtn.textContent = "⏳ Šalinama...";
+        try {
+            await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/deleteJurgisGpsTracker", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ userId: currentUser.uid, docId })
+            });
+            closeDelSheet();
+            showBottomToast("🗑️ Traktorius pašalintas.");
+            if (typeof onRefreshCallback === 'function') onRefreshCallback();
+        } catch (err) {
+            showBottomToast("Klaida šalinant: " + err.message, "error");
+        } finally {
+            if (confirmBtn) confirmBtn.textContent = "🗑️ Taip, pašalinti";
+        }
     });
 
     document.querySelectorAll('.btn-toggle-phone-beacon').forEach(btn => {

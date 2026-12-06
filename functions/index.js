@@ -56,6 +56,7 @@ const {
   handleJurgisGpsWebhook,
   getAdminGpsUsersList,
   confirmJurgisGpsDelivery,
+  getJurgisGpsTrackHistory,
 } = require("./traktoriai/tractorsHub");
 
 // Importuojame Išmaniųjų Pranešimų pagalbininką
@@ -1268,6 +1269,17 @@ exports.confirmJurgisGpsDelivery = onRequest({ cors: true, invoker: "public" }, 
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
     const out = await confirmJurgisGpsDelivery(db, admin, body.userId, body.docId);
     res.json({ success: true, ...out });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+exports.getJurgisGpsHistory = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const imei = req.query.imei || req.body?.imei;
+    const month = req.query.month || req.body?.month || null;
+    const date = req.query.date || req.body?.date || null;
+    const history = await getJurgisGpsTrackHistory(admin, imei, month, date);
+    res.json({ success: true, ...history });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
