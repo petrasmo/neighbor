@@ -2,24 +2,58 @@
 
 export function getMainFieldsHtml(todayStr) {
     return `
-        <div class="space-y-4 w-full">
+        <style>
+            #fields-map {
+                width: 100%;
+                height: 64dvh;
+                min-height: 400px;
+            }
+            @media (min-width: 768px) {
+                #fields-map {
+                    height: 550px;
+                    min-height: 550px;
+                }
+            }
+            #fields-map-card-container.is-map-fullscreen #fields-map {
+                height: 100% !important;
+                min-height: 100% !important;
+            }
+            .map-hide-mobile {
+                display: none;
+            }
+            @media (min-width: 640px) {
+                .map-hide-mobile {
+                    display: inline;
+                }
+            }
+        </style>
+
+        <div class="w-full" style="display: flex; flex-direction: column; gap: 8px;">
             
-            <!-- HEADERIS -->
-            <div class="border-b border-tractorBorder pb-3">
-                <h2 class="font-oswald text-xl sm:text-2xl md:text-3xl font-bold uppercase tracking-wider text-white flex items-center gap-2">
-                    <span>🗺️</span> Mano Laukai ir Sentinel-2 NDVI Palydovas
-                </h2>
-                <p class="text-[11px] sm:text-xs text-slate-300 mt-0.5">
-                    Tikrasis Europos Kosmoso Agentūros (ESA) Sentinel-2 NDVI spektras, laukų valdymas ir gyva technikos GPS stebėsena.
+            <!-- KOMPAKTIŠKAS HEADERIS SU ? PAGALBA -->
+            <div class="border-b border-tractorBorder" style="padding-bottom: 6px;">
+                <div class="flex items-center gap-2">
+                    <h2 class="font-oswald text-lg sm:text-2xl font-bold uppercase tracking-wider text-white flex items-center gap-2">
+                        <span>🗺️</span> <span>Mano Laukai ir Sentinel-2 NDVI</span>
+                    </h2>
+                    <button type="button"
+                        onclick="document.getElementById('fields-info-tooltip-box')?.classList.toggle('hidden')"
+                        title="Tikrasis Europos Kosmoso Agentūros (ESA) Sentinel-2 NDVI spektras, laukų valdymas ir gyva technikos GPS stebėsena."
+                        class="w-6 h-6 rounded-full bg-tractorSurface border border-tractorBorder hover:border-tractorPrimary text-slate-300 hover:text-white text-xs font-extrabold flex items-center justify-center shrink-0 cursor-pointer transition">
+                        ?
+                    </button>
+                </div>
+                <p id="fields-info-tooltip-box" class="hidden text-xs text-slate-300 mt-1.5 bg-tractorSurface border border-tractorBorder rounded-xl px-3 py-2">
+                    🛰️ Tikrasis Europos Kosmoso Agentūros (ESA) Sentinel-2 NDVI spektras, laukų valdymas ir gyva technikos GPS stebėsena.
                 </p>
             </div>
 
             <!-- BRAIŽYMO PAGALBINĖ JUOSTA -->
-            <div id="draw-helper-banner" class="hidden bg-tractorPrimary/20 border border-tractorPrimary text-tractorPrimaryLight p-3 rounded-xl text-xs font-semibold">
-                📍 Spauskite ant žemėlapio taškus aplink lauko ribas. Baigę spauskite žalią <strong>✓</strong> mygtuką žemėlapyje.
+            <div id="draw-helper-banner" class="hidden bg-tractorPrimary/20 border border-tractorPrimary text-tractorPrimaryLight p-2.5 rounded-xl text-xs font-semibold">
+                📍 Spauskite ant žemėlapio taškus aplink lauko ribas. Baigę spauskite žalią <strong>✓ Išsaugoti lauką</strong> mygtuką viršuje.
             </div>
 
-            <!-- 🌟 PER VISĄ EKRANĄ AIŠKUS KROVIMOSI MODALAS (RAMINANTIS INDIKAVIMAS) -->
+            <!-- 🌟 PER VISĄ EKRANĄ AIŠKUS KROVIMOSI MODALAS -->
             <div id="field-processing-indicator" class="fixed inset-0 bg-black/80 z-[9999] hidden flex flex-col items-center justify-center p-4 backdrop-blur-md transition-all duration-300">
                 <div class="bg-tractorSurface border-2 border-tractorPrimary rounded-3xl p-6 sm:p-8 max-w-md w-full text-center space-y-4 shadow-2xl">
                     <div class="relative w-20 h-20 mx-auto flex items-center justify-center">
@@ -39,96 +73,49 @@ export function getMainFieldsHtml(todayStr) {
                 </div>
             </div>
 
-            <!-- 1. ŽEMĖLAPIS (VISAS KONTEINERIS IŠSIPLEČIA Į PILNĄ EKRANĄ KARTU SU VALDYMO JUOSTOMIS!) -->
-            <div id="fields-map-card-container" class="bg-tractorSurface border border-tractorBorder rounded-2xl p-3 sm:p-4 shadow-xl space-y-2.5 w-full flex flex-col">
+            <!-- 1. ŽEMĖLAPIO KORTELĖ -->
+            <div id="fields-map-card-container" class="bg-tractorSurface border border-tractorBorder rounded-2xl p-2 sm:p-3 shadow-xl w-full flex flex-col" style="gap: 8px;">
                 
-                <!-- VIRŠUTINĖ PALYDOVO DATA IR NMA IMPORTAS -->
-                <div class="bg-tractorBg border border-tractorBorder p-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                    <div class="flex items-center gap-2">
+                <!-- VIENA KOMPAKTIŠKA VIRŠUTINĖ PALYDOVO IR NMA JUOSTA -->
+                <div id="fields-top-controls" class="bg-tractorBg border border-tractorBorder p-2 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                    <div class="flex items-center gap-1.5">
                         <span class="text-sm">📅</span>
-                        <strong class="text-white text-[11px] sm:text-xs">Kadras:</strong>
                         <input id="sentinel-date-input" type="date" value="${todayStr}" max="${todayStr}"
                             class="bg-tractorSurface border border-tractorBorder focus:border-tractorPrimary rounded-lg px-2 py-1 text-white font-mono font-bold text-xs outline-none cursor-pointer">
-                    </div>
-
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="text-slate-400 text-[11px]">Debesys:</span>
-                        <select id="sentinel-cloud-select" class="bg-tractorSurface border border-tractorBorder rounded-lg py-1 px-2 text-white font-bold text-xs outline-none cursor-pointer">
-                            <option value="15">15%</option>
-                            <option value="25" selected>25%</option>
-                            <option value="40">40%</option>
-                        </select>
                         
+                        <select id="sentinel-cloud-select" title="Maksimalus debesuotumas" class="bg-tractorSurface border border-tractorBorder rounded-lg py-1 px-1.5 text-white font-bold text-xs outline-none cursor-pointer">
+                            <option value="15">☁️ 15%</option>
+                            <option value="25" selected>☁️ 25%</option>
+                            <option value="40">☁️ 40%</option>
+                        </select>
+
                         <button id="btn-refresh-satellite" class="px-2.5 py-1 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white rounded-lg font-bold text-xs transition cursor-pointer" title="Atnaujinti palydovo kadrą">
                             🔄
                         </button>
-
-                        <button id="btn-import-nma-modal" class="px-3 py-1 bg-tractorSurface hover:bg-zinc-800 text-blue-400 border border-blue-500/60 font-bold rounded-lg flex items-center gap-1 text-xs transition cursor-pointer">
-                            <span>📁</span> <span>Įkelti NMA failą</span>
-                        </button>
-                        <input type="file" id="nma-file-hidden-input" accept=".geojson,.json" class="hidden">
                     </div>
+
+                    <button id="btn-import-nma-modal" class="px-3 py-1 bg-tractorSurface hover:bg-zinc-800 text-blue-400 border border-blue-500/60 font-bold rounded-lg flex items-center gap-1 text-xs transition cursor-pointer ml-auto">
+                        <span>📁</span> <span>Įkelti NMA</span>
+                    </button>
+                    <input type="file" id="nma-file-hidden-input" accept=".geojson,.json" class="hidden">
                 </div>
 
-                <!-- 🌟 SLUOKSNIŲ MATOMUMO (ĮJUNGIMO / IŠJUNGIMO) JUOSTELĖ (MATOMA IR PILNAME EKRANE!) -->
-                <div class="bg-tractorBg border border-tractorBorder px-3 py-2 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1">
-                            <span>👁️</span> <span>Rodyti:</span>
-                        </span>
+                <!-- PATS ŽEMĖLAPIS (VISI MYGTUKAI ŠVARIAI VIDUJE) -->
+                <div id="fields-map" class="w-full rounded-xl z-0 relative overflow-hidden border border-tractorBorder/80 bg-zinc-900"></div>
 
-                        <button type="button" data-layer-toggle="fields" class="map-vis-toggle-btn px-2.5 py-1 rounded-lg font-bold text-[11px] border transition cursor-pointer flex items-center gap-1">
-                            <span>🌾</span> <span>Laukai</span>
-                        </button>
-
-                        <button type="button" data-layer-toggle="labels" class="map-vis-toggle-btn px-2.5 py-1 rounded-lg font-bold text-[11px] border transition cursor-pointer flex items-center gap-1">
-                            <span>🏷️</span> <span>Užrašai</span>
-                        </button>
-
-                        <button type="button" data-layer-toggle="tractors" class="map-vis-toggle-btn px-2.5 py-1 rounded-lg font-bold text-[11px] border transition cursor-pointer flex items-center gap-1">
-                            <span>🚜</span> <span>Traktoriai</span>
-                        </button>
-
-                        <button type="button" data-layer-toggle="base" class="map-vis-toggle-btn px-2.5 py-1 rounded-lg font-bold text-[11px] border transition cursor-pointer flex items-center gap-1">
-                            <span>🏠</span> <span>Bazė</span>
-                        </button>
-
-                        <button type="button" data-layer-toggle="silos" class="map-vis-toggle-btn px-2.5 py-1 rounded-lg font-bold text-[11px] border transition cursor-pointer flex items-center gap-1">
-                            <span>🛢️</span> <span>Bokštai</span>
-                        </button>
-
-                        <button type="button" data-layer-toggle="solar" class="map-vis-toggle-btn px-2.5 py-1 rounded-lg font-bold text-[11px] border transition cursor-pointer flex items-center gap-1">
-                            <span>☀️</span> <span>Saulės el.</span>
-                        </button>
-                    </div>
-
-                    <div class="flex items-center gap-1.5">
-                        <button type="button" id="btn-focus-map-tractor" style="background-color: #2E7D32; color: #FFFFFF; border-color: #1B5E20;" class="px-3 py-1 hover:opacity-90 border rounded-lg font-extrabold text-[11px] shadow-sm transition cursor-pointer flex items-center gap-1" title="Pritraukti žemėlapį prie dirbančio traktoriaus">
-                            <span>🎯</span> <span>Kur traktorius?</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- PATS ŽEMĖLAPIS -->
-                <div id="fields-map" class="h-[520px] w-full rounded-xl z-0 relative overflow-hidden border border-tractorBorder/80 bg-zinc-900" style="min-height: 520px;"></div>
-
-                <div class="flex flex-wrap justify-between items-center gap-2 text-xs text-slate-300 px-1 pt-0.5 shrink-0">
-                    <span class="flex items-center gap-2">
-                        <span>🛰️ Gyvas Copernicus Sentinel-2 vaizdas</span>
-                        <span class="text-slate-500">•</span>
-                        <span id="fields-map-tractor-status" class="text-green-400 font-mono font-bold">🚜 John Deere 8R 370: Dirba lauke</span>
-                    </span>
+                <!-- APATINĖ SUVESTINĖ (TIK BENDRAS PLOTAS) -->
+                <div id="fields-bottom-status" class="flex justify-end items-center text-xs text-slate-300 px-1 shrink-0">
                     <span>Viso ūkio plotas: <strong id="total-area-counter" class="text-green-400 font-bold text-sm">0.00 ha</strong></span>
                 </div>
             </div>
 
             <!-- 2. LAUKŲ SĄRAŠAS -->
-            <div class="bg-tractorSurface border border-tractorBorder rounded-2xl p-4 sm:p-6 md:p-7 shadow-xl space-y-3.5">
+            <div class="bg-tractorSurface border border-tractorBorder rounded-2xl p-4 sm:p-6 shadow-xl space-y-3" style="margin-top: 4px;">
                 <div class="flex justify-between items-center border-b border-tractorBorder/70 pb-2.5">
                     <h3 class="font-oswald text-base sm:text-xl font-bold uppercase tracking-wider flex items-center gap-2" style="color: var(--text-main);">
                         <span>📋</span> Visi ūkio laukai (<span id="fields-count-badge">0</span>)
                     </h3>
-                    <span class="text-xs text-slate-400">Paspauskite „Atverti pasą →“ redagavimui</span>
+                    <span class="text-xs text-slate-400 map-hide-mobile">Paspauskite „Atverti pasą →“ redagavimui</span>
                 </div>
 
                 <div id="fields-table-list" class="space-y-2.5 pt-0.5">
@@ -136,7 +123,7 @@ export function getMainFieldsHtml(todayStr) {
                 </div>
             </div>
 
-            <!-- 🌟 VIENINTELIS UNIKALUS MODALAS: PILNAS LAUKO PASAS (NAUJAM IR ESAMAM LAUKUI) -->
+            <!-- 🌟 VIENINTELIS UNIKALUS MODALAS: PILNAS LAUKO PASAS -->
             <div id="field-edit-modal" class="fixed inset-0 bg-black/80 z-[9999] hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm transition-all duration-300">
                 <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-tractorBorder rounded-t-3xl rounded-b-none p-5 sm:p-7 pb-12 max-h-[90vh] overflow-y-auto max-w-xl w-full space-y-4 shadow-2xl relative">
                     <div class="flex justify-between items-center border-b border-tractorBorder pb-3">
@@ -166,7 +153,6 @@ export function getMainFieldsHtml(todayStr) {
                             </div>
                         </div>
 
-                        <!-- 🛰️ TIKRAS SENTINEL-2 PALYDOVO BLOKELIS -->
                         <div class="p-3.5 bg-tractorBg border border-tractorBorder rounded-xl flex items-center justify-between gap-3 shadow-inner">
                             <div class="space-y-0.5">
                                 <strong class="text-xs block text-white flex items-center gap-1.5 font-bold">
@@ -183,7 +169,6 @@ export function getMainFieldsHtml(todayStr) {
                             </div>
                         </div>
 
-                        <!-- 🏆 LYGA IR RAJONAS -->
                         <div class="p-3 bg-tractorBg border border-tractorBorder rounded-xl flex items-center justify-between gap-3">
                             <div class="space-y-0.5">
                                 <strong class="text-xs block text-white flex items-center gap-1.5">
@@ -201,7 +186,6 @@ export function getMainFieldsHtml(todayStr) {
                             <input id="edit-field-notes" type="text" autocomplete="off" placeholder="Pastabos apie lauką..." class="w-full h-11 bg-tractorBg border border-tractorBorder rounded-xl px-3 text-xs outline-none" style="color: var(--text-main);">
                         </div>
                         
-                        <!-- 🌟 DINAMINIAI VEIKSMŲ MYGTUKAI -->
                         <div class="flex gap-3 pt-2">
                             <button type="submit" id="btn-save-field-action" class="flex-1 h-12 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow transition cursor-pointer flex items-center justify-center">
                                 💾 Išsaugoti pakeitimus
@@ -237,7 +221,7 @@ export function getMainFieldsHtml(todayStr) {
 export function getEmptyListHtml() {
     return `
         <div class="text-center py-10 text-slate-500 text-sm">
-            Dar neturite pažymėtų laukų.<br>Spauskite <strong>„➕“</strong> mygtuką žemėlapyje naujam laukui nubrėžti!
+            Dar neturite pažymėtų laukų.<br>Spauskite <strong>„➕ Pridėti ▾ → + Naujas laukas“</strong> žemėlapio viršuje!
         </div>
     `;
 }

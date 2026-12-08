@@ -286,6 +286,7 @@ export function showBottomToast(message, type = 'success') {
         toastContainer = document.createElement('div');
         toastContainer.id = 'global-bottom-toast';
         toastContainer.className = 'fixed bottom-20 md:bottom-10 left-1/2 -translate-x-1/2 z-[300] pointer-events-none transition-all duration-300 opacity-0 transform translate-y-4 w-[92%] sm:w-auto max-w-md flex justify-center hidden';
+        toastContainer.style.zIndex = '100030';
         document.body.appendChild(toastContainer);
     }
 
@@ -346,7 +347,11 @@ export function showDialog(title, message, icon = "⚠️", onConfirm = null, sh
     const panel = dialog.firstElementChild;
 
     dialog.className = 'fixed inset-0 bg-black/75 z-[9999] flex flex-col justify-end items-center p-0 backdrop-blur-sm transition-opacity duration-300 pointer-events-auto';
-    
+    dialog.style.zIndex = '100020';
+    if (panel) {
+        panel.style.maxHeight = '90dvh';
+        panel.style.overflowY = 'auto';
+    }
     if (panel) {
         panel.className = 'bg-tractorSurface border-t-2 border-x-2 border-b-0 border-tractorBorder rounded-t-3xl rounded-b-none p-6 md:p-8 pb-12 max-w-2xl w-full text-center space-y-5 shadow-2xl transition-transform duration-300 transform translate-y-full pointer-events-auto relative z-10';
     }

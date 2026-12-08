@@ -42,7 +42,7 @@ let cachedUserData = null;
 let hasCenteredOnGarage = false;
 
 // ============================================================================
-// 🚜 UNIVERSALI MULTI-BRAND TECHNIKOS ARCHITEKTŪRA (KELI TRAKTORIAI IR KOMBAINAI VIENU METU!)
+// 🚜 UNIVERSALI MULTI-BRAND TECHNIKOS ARCHITEKTŪRA
 // ============================================================================
 const BRAND_THEMES = {
     johndeere: {
@@ -79,8 +79,8 @@ const BRAND_THEMES = {
     }
 };
 
-let mapUnitsList = [];       // Visi žemėlapyje važiuojantys traktoriai ir kombainai
-let selectedMapUnitIdx = 0;  // Kurio traktoriaus/kombaino pultas šiuo metu atidarytas
+let mapUnitsList = [];
+let selectedMapUnitIdx = 0;
 let mapTractorTimer = null;
 let cachedDeereCloudMachines = [];
 
@@ -98,6 +98,56 @@ let currentBaseLayer = 'satellite';
 
 let activeSatelliteDate = new Date().toISOString().split('T')[0];
 let activeMaxCloudCover = 25;
+
+function ensureMapSmartStyles() {
+    if (document.getElementById('jurgis-fields-map-smart-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'jurgis-fields-map-smart-styles';
+    style.textContent = `
+        #fields-map.map-zoom-far .infra-map-tooltip {
+            opacity: 0 !important;
+            pointer-events: none !important;
+            transition: opacity 0.2s ease;
+        }
+        #fields-map:not(.map-zoom-far) .infra-map-tooltip {
+            opacity: 1 !important;
+            transition: opacity 0.2s ease;
+        }
+        #fields-map.map-zoom-far .tractor-name-pill {
+            display: none !important;
+        }
+        #fields-map .leaflet-bottom.leaflet-right .leaflet-control-zoom {
+            margin-bottom: 14px;
+            margin-right: 10px;
+            border: 1.5px solid #2E7D32;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 6px 18px rgba(0,0,0,0.6);
+        }
+        #fields-map .leaflet-bottom.leaflet-right .leaflet-control-zoom a {
+            background: rgba(15, 18, 15, 0.94);
+            color: #F8FAFC;
+            border-bottom-color: rgba(255,255,255,0.12);
+            width: 34px;
+            height: 34px;
+            line-height: 34px;
+            font-weight: 800;
+        }
+        #fields-map .leaflet-bottom.leaflet-right .leaflet-control-zoom a:hover {
+            background: #2E7D32;
+            color: #FFFFFF;
+        }
+        #fields-map .leaflet-control-attribution {
+            font-size: 9px !important;
+            background: rgba(15, 18, 15, 0.72) !important;
+            color: #94A3B8 !important;
+        }
+        #fields-map .leaflet-control-attribution a {
+            color: #4ADE80 !important;
+        }
+    `;
+    document.head.appendChild(style);
+}
 
 function getSentinelTimeRange(dateStr) {
     const end = new Date(dateStr);
@@ -129,6 +179,8 @@ export function initOrRefreshMap(coords, userData) {
     const mapEl = document.getElementById('fields-map');
     if (!mapEl) return;
 
+    ensureMapSmartStyles();
+
     if (mapTractorTimer) {
         clearInterval(mapTractorTimer);
         mapTractorTimer = null;
@@ -149,16 +201,29 @@ export function initOrRefreshMap(coords, userData) {
         fieldsMap = null;
     }
 
+    isMapFullscreen = false;
+
     fieldsMap = L.map('fields-map', { 
-        zoomControl: true, 
+        zoomControl: false,
         maxZoom: 18,
         minZoom: 6
     }).setView([initialLat, initialLng], initialZoom);
 
+    L.control.zoom({ position: 'bottomright' }).addTo(fieldsMap);
+
     window._leafletFieldsMapInstance = fieldsMap;
 
+    const syncZoomClass = () => {
+        if (!fieldsMap) return;
+        const z = fieldsMap.getZoom();
+        if (z < 15) mapEl.classList.add('map-zoom-far');
+        else mapEl.classList.remove('map-zoom-far');
+    };
+    fieldsMap.on('zoomend', syncZoomClass);
+    syncZoomClass();
+
     esriBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        attribution: '&copy; Esri | Ⓒ NMA KPS (Geoportal.lt, 2026-09)',
+        attribution: '&copy; Esri | Ⓒ NMA KPS',
         maxNativeZoom: 17,
         maxZoom: 18
     });
@@ -207,17 +272,15 @@ export function initOrRefreshMap(coords, userData) {
     silosMarkerLayer = new L.FeatureGroup();
     solarMarkerLayer = new L.FeatureGroup();
 
+    // 🌟 Pirma sukuriam viršutinę įrankių juostą, tada pririšam sluoksnių logiką
+    addUnifiedMapToolbar();
     applyLayerVisibilityToMap();
     setupVisibilityToggleButtons();
 
-    addLayerSwitchControl();
-    addToolsAndFullscreenControl();
     addNdviLegendControl();
-    addFloatingActionControl();
     ensureInfraModalExists();
     ensureUniversalTractorCockpitDrawer();
 
-    // Nuskaitome tikras mašinas iš user_smart_devices/johndeere_{uid} (pvz., John Deere 8R 370 ir Kombainiukas!)
     loadCloudMachinesForMainMap();
 
     fieldsMap.on('click', (e) => {
@@ -255,6 +318,409 @@ export function initOrRefreshMap(coords, userData) {
     }, 150);
 }
 
+// ============================================================================
+// 🌟 VIENA BENDRA ŽEMĖLAPIO JUOSTA VIRŠUJE
+// [👁️ 6/6 ▾] [🎯] [🌍 Bazinė HD ▾] [➕ Pridėti ▾] [⛶]
+// (Pradėjus brėžti lauką kairėje pasirodo: [✓ Išsaugoti lauką] [✕])
+// ============================================================================
+function addUnifiedMapToolbar() {
+    const mapEl = document.getElementById('fields-map');
+    if (!mapEl) return;
+
+    const existing = document.getElementById('map-unified-top-toolbar');
+    if (existing) existing.remove();
+
+    const toolbarHtml = `
+        <div id="map-unified-top-toolbar" style="position: absolute; top: 8px; left: 8px; right: 8px; z-index: 1100; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none;">
+            
+            <!-- KAIRĖ: SLUOKSNIAI + KUR TRAKTORIUS (IR BRAIŽYMO IŠSAUGOJIMAS) -->
+            <div style="display: flex; align-items: center; gap: 5px; pointer-events: auto;">
+                
+                <!-- Braižymo veiksmai (rodomi tik kai brėžiamas laukas) -->
+                <button type="button" id="btn-map-fab-save" style="display: none; height: 34px; padding: 0 11px; border-radius: 11px; background: #16A34A; color: #FFFFFF; font-size: 11px; font-weight: 800; border: 1.5px solid #FFFFFF; box-shadow: 0 4px 16px rgba(0,0,0,0.65); cursor: pointer; align-items: center; gap: 5px; white-space: nowrap;">
+                    <span>✓</span> <span>Išsaugoti lauką</span>
+                </button>
+
+                <button type="button" id="btn-map-fab-cancel" style="display: none; width: 34px; height: 34px; border-radius: 11px; background: #DC2626; color: #FFFFFF; font-size: 14px; font-weight: 900; border: 1.5px solid #FFFFFF; box-shadow: 0 4px 14px rgba(0,0,0,0.65); cursor: pointer; align-items: center; justify-content: center;" title="Atšaukti braižymą">
+                    ✕
+                </button>
+
+                <!-- 1. RODYTI SLUOKSNIUS DROPDOWN -->
+                <div style="position: relative;">
+                    <button type="button" id="btn-toggle-vis-dropdown" style="height: 34px; padding: 0 9px; border-radius: 11px; background: rgba(15,18,15,0.94); color: #F8FAFC; border: 1.5px solid #2E7D32; font-size: 11px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.6); display: flex; align-items: center; gap: 4px; white-space: nowrap;" title="Rodyti arba slėpti sluoksnius">
+                        <span>👁️</span>
+                        <span class="map-hide-mobile">Sluoksniai</span>
+                        <span id="vis-active-count" style="padding: 1px 5px; border-radius: 6px; background: rgba(34,197,94,0.2); color: #4ADE80; font-family: monospace; font-size: 10px; font-weight: 800;">6/6</span>
+                        <span style="font-size: 9px; color: #94A3B8;">▾</span>
+                    </button>
+
+                    <div id="vis-layers-dropdown" class="hidden" style="position: absolute; left: 0; top: 40px; width: 225px; background: rgba(15, 20, 15, 0.98); border: 1.5px solid #2E7D32; border-radius: 14px; padding: 7px; box-shadow: 0 12px 30px rgba(0,0,0,0.85); z-index: 1300; display: none; flex-direction: column; gap: 4px;">
+                        <div style="font-size: 10px; text-transform: uppercase; font-weight: 800; color: #94A3B8; padding: 3px 6px 5px; border-bottom: 1px solid rgba(255,255,255,0.1);">
+                            Matomi objektai
+                        </div>
+
+                        <button type="button" data-layer-toggle="fields" class="map-vis-toggle-btn" style="width: 100%; padding: 7px 9px; border-radius: 9px; font-weight: 800; font-size: 11px; border: 1px solid #2E7D32; cursor: pointer; display: flex; align-items: center; justify-content: space-between;">
+                            <span style="display: flex; align-items: center; gap: 6px;"><span>🌾</span> <span>Laukų ribos</span></span>
+                            <span class="vis-check-badge" style="font-size: 10px; font-weight: 800;">✓ ON</span>
+                        </button>
+
+                        <button type="button" data-layer-toggle="labels" class="map-vis-toggle-btn" style="width: 100%; padding: 7px 9px; border-radius: 9px; font-weight: 800; font-size: 11px; border: 1px solid #2E7D32; cursor: pointer; display: flex; align-items: center; justify-content: space-between;">
+                            <span style="display: flex; align-items: center; gap: 6px;"><span>🏷️</span> <span>Laukų užrašai</span></span>
+                            <span class="vis-check-badge" style="font-size: 10px; font-weight: 800;">✓ ON</span>
+                        </button>
+
+                        <button type="button" data-layer-toggle="tractors" class="map-vis-toggle-btn" style="width: 100%; padding: 7px 9px; border-radius: 9px; font-weight: 800; font-size: 11px; border: 1px solid #2E7D32; cursor: pointer; display: flex; align-items: center; justify-content: space-between;">
+                            <span style="display: flex; align-items: center; gap: 6px;"><span>🚜</span> <span>Traktoriai ir GPS</span></span>
+                            <span class="vis-check-badge" style="font-size: 10px; font-weight: 800;">✓ ON</span>
+                        </button>
+
+                        <button type="button" data-layer-toggle="base" class="map-vis-toggle-btn" style="width: 100%; padding: 7px 9px; border-radius: 9px; font-weight: 800; font-size: 11px; border: 1px solid #2E7D32; cursor: pointer; display: flex; align-items: center; justify-content: space-between;">
+                            <span style="display: flex; align-items: center; gap: 6px;"><span>🏠</span> <span>Ūkio bazė</span></span>
+                            <span class="vis-check-badge" style="font-size: 10px; font-weight: 800;">✓ ON</span>
+                        </button>
+
+                        <button type="button" data-layer-toggle="silos" class="map-vis-toggle-btn" style="width: 100%; padding: 7px 9px; border-radius: 9px; font-weight: 800; font-size: 11px; border: 1px solid #2E7D32; cursor: pointer; display: flex; align-items: center; justify-content: space-between;">
+                            <span style="display: flex; align-items: center; gap: 6px;"><span>🛢️</span> <span>Grūdų bokštai</span></span>
+                            <span class="vis-check-badge" style="font-size: 10px; font-weight: 800;">✓ ON</span>
+                        </button>
+
+                        <button type="button" data-layer-toggle="solar" class="map-vis-toggle-btn" style="width: 100%; padding: 7px 9px; border-radius: 9px; font-weight: 800; font-size: 11px; border: 1px solid #2E7D32; cursor: pointer; display: flex; align-items: center; justify-content: space-between;">
+                            <span style="display: flex; align-items: center; gap: 6px;"><span>☀️</span> <span>Saulės elektrinės</span></span>
+                            <span class="vis-check-badge" style="font-size: 10px; font-weight: 800;">✓ ON</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 2. KUR TRAKTORIUS -->
+                <button type="button" id="btn-focus-map-tractor" style="height: 34px; padding: 0 9px; border-radius: 11px; background: #2E7D32; color: #FFFFFF; border: 1.5px solid rgba(255,255,255,0.28); font-weight: 800; font-size: 11px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.6); display: flex; align-items: center; gap: 4px; white-space: nowrap;" title="Kur traktorius?">
+                    <span>🎯</span>
+                    <span class="map-hide-mobile">Kur traktorius?</span>
+                </button>
+            </div>
+
+            <!-- DEŠINĖ: BAZINĖ HD, + PRIDĖTI (LAUKAS / BOKŠTAS / SAULĖ), PILNAS EKRANAS -->
+            <div style="display: flex; align-items: center; gap: 5px; pointer-events: auto; margin-left: auto;">
+                
+                <!-- 3. ŽEMĖLAPIO SLUOKSNIO PASIRINKIMAS -->
+                <div style="position: relative;">
+                    <button type="button" id="btn-map-layer-trigger" style="height: 34px; padding: 0 9px; border-radius: 11px; background: rgba(15,18,15,0.94); color: #F8FAFC; border: 1.5px solid #2E7D32; font-size: 11px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.6); display: flex; align-items: center; gap: 4px; white-space: nowrap;">
+                        <span id="active-layer-label">🌍 Bazinė HD</span>
+                        <span style="font-size: 9px; color: #94A3B8;">▾</span>
+                    </button>
+
+                    <div id="map-layer-dropdown-menu" style="display: none; position: absolute; right: 0; top: 40px; min-width: 175px; background: rgba(15, 20, 15, 0.98); border: 1.5px solid #2E7D32; border-radius: 14px; padding: 6px; box-shadow: 0 12px 30px rgba(0,0,0,0.85); z-index: 1300; flex-direction: column; gap: 3px;">
+                        <button type="button" id="btn-layer-sat" style="background: #2E7D32; color: #fff; border: none; padding: 8px 10px; border-radius: 9px; font-weight: 800; font-size: 11px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 7px;">🌍 Bazinė HD</button>
+                        <button type="button" id="btn-layer-ndvi" style="background: transparent; color: #4ADE80; border: none; padding: 8px 10px; border-radius: 9px; font-weight: 800; font-size: 11px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 7px;">🌿 NDVI Biomasė</button>
+                        <button type="button" id="btn-layer-truecolor" style="background: transparent; color: #CBD5E1; border: none; padding: 8px 10px; border-radius: 9px; font-weight: 800; font-size: 11px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 7px;">🛰️ Sentinel Tikra</button>
+                        <button type="button" id="btn-layer-moisture" style="background: transparent; color: #60A5FA; border: none; padding: 8px 10px; border-radius: 9px; font-weight: 800; font-size: 11px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 7px;">💧 Dirvos Drėgmė</button>
+                        <button type="button" id="btn-layer-street" style="background: transparent; color: #CBD5E1; border: none; padding: 8px 10px; border-radius: 9px; font-weight: 800; font-size: 11px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 7px;">🗺️ Keliai</button>
+                    </div>
+                </div>
+
+                <!-- 4. SUJUNGTAS + PRIDĖTI (NAUJAS LAUKAS + BOKŠTAS + SAULĖS EL.) -->
+                <div style="position: relative;">
+                    <button type="button" id="btn-map-infra-trigger" style="height: 34px; padding: 0 9px; border-radius: 11px; background: linear-gradient(135deg, #2E7D32 0%, #16A34A 100%); color: #FFFFFF; border: 1.5px solid rgba(255,255,255,0.35); font-size: 11px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 14px rgba(22,163,74,0.45); display: flex; align-items: center; gap: 4px; white-space: nowrap;">
+                        <span id="infra-trigger-txt">➕ Pridėti</span>
+                        <span style="font-size: 9px; opacity: 0.85;">▾</span>
+                    </button>
+
+                    <div id="map-infra-dropdown-menu" style="display: none; position: absolute; right: 0; top: 40px; min-width: 195px; background: rgba(15, 20, 15, 0.98); border: 1.5px solid #2E7D32; border-radius: 14px; padding: 6px; box-shadow: 0 12px 30px rgba(0,0,0,0.85); z-index: 1300; flex-direction: column; gap: 4px;">
+                        <button type="button" id="btn-map-fab-add" style="background: rgba(34,197,94,0.18); color: #4ADE80; border: 1px solid rgba(74,222,128,0.45); padding: 8px 10px; border-radius: 9px; font-weight: 800; font-size: 11px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 7px;">
+                            <span>🌾</span> <span>+ Naujas laukas</span>
+                        </button>
+                        <button type="button" id="btn-map-place-silo" style="background: rgba(2,132,199,0.16); color: #38BDF8; border: 1px solid rgba(56,189,248,0.35); padding: 8px 10px; border-radius: 9px; font-weight: 800; font-size: 11px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 7px;">
+                            <span>🛢️</span> <span>+ Grūdų bokštas</span>
+                        </button>
+                        <button type="button" id="btn-map-place-solar" style="background: rgba(217,119,6,0.16); color: #FBBF24; border: 1px solid rgba(251,191,36,0.35); padding: 8px 10px; border-radius: 9px; font-weight: 800; font-size: 11px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 7px;">
+                            <span>☀️</span> <span>+ Saulės elektrinė</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 5. PILNAS EKRANAS (TIK IKONA) -->
+                <button type="button" id="btn-map-fullscreen" style="width: 34px; height: 34px; border-radius: 11px; background: rgba(15,18,15,0.94); color: #FFFFFF; border: 1.5px solid #2E7D32; font-weight: 800; font-size: 14px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; shrink: 0;" title="Pilnas ekranas">
+                    <span id="fs-icon">⛶</span>
+                </button>
+            </div>
+
+        </div>
+    `;
+
+    mapEl.insertAdjacentHTML('beforeend', toolbarHtml);
+
+    const toolbarEl = document.getElementById('map-unified-top-toolbar');
+    if (toolbarEl && window.L) {
+        L.DomEvent.disableClickPropagation(toolbarEl);
+        L.DomEvent.disableScrollPropagation(toolbarEl);
+    }
+
+    const layerTrigger = document.getElementById('btn-map-layer-trigger');
+    const layerMenu = document.getElementById('map-layer-dropdown-menu');
+    const activeLayerLabel = document.getElementById('active-layer-label');
+
+    const infraTrigger = document.getElementById('btn-map-infra-trigger');
+    const infraMenu = document.getElementById('map-infra-dropdown-menu');
+
+    const closeAllMapDropdowns = () => {
+        if (layerMenu) layerMenu.style.display = 'none';
+        if (infraMenu) infraMenu.style.display = 'none';
+        const visDd = document.getElementById('vis-layers-dropdown');
+        if (visDd) visDd.style.display = 'none';
+    };
+
+    if (layerTrigger && layerMenu) {
+        layerTrigger.onclick = (e) => {
+            e.stopPropagation();
+            const isOpen = layerMenu.style.display === 'flex';
+            closeAllMapDropdowns();
+            layerMenu.style.display = isOpen ? 'none' : 'flex';
+        };
+    }
+
+    if (infraTrigger && infraMenu) {
+        infraTrigger.onclick = (e) => {
+            e.stopPropagation();
+            if (placingInfraType) {
+                placingInfraType = null;
+                fieldsMap.getContainer().style.cursor = '';
+                resetInfraButtonsStyle();
+                return;
+            }
+            const isOpen = infraMenu.style.display === 'flex';
+            closeAllMapDropdowns();
+            infraMenu.style.display = isOpen ? 'none' : 'flex';
+        };
+    }
+
+    fieldsMap.on('click', () => {
+        closeAllMapDropdowns();
+    });
+
+    const btnSat = document.getElementById('btn-layer-sat');
+    const btnNdvi = document.getElementById('btn-layer-ndvi');
+    const btnTrueColor = document.getElementById('btn-layer-truecolor');
+    const btnMoisture = document.getElementById('btn-layer-moisture');
+    const btnStreet = document.getElementById('btn-layer-street');
+    const legendEl = document.getElementById('map-ndvi-legend');
+
+    const resetBtnStyles = () => {
+        [btnSat, btnNdvi, btnTrueColor, btnMoisture, btnStreet].forEach(b => {
+            if (b) { b.style.background = 'transparent'; }
+        });
+    };
+
+    if (btnSat) {
+        btnSat.onclick = () => {
+            clearAllBaseLayers();
+            fieldsMap.addLayer(esriBaseLayer);
+            currentBaseLayer = 'satellite';
+            resetBtnStyles();
+            btnSat.style.background = '#2E7D32';
+            if (activeLayerLabel) activeLayerLabel.textContent = '🌍 Bazinė HD';
+            if (legendEl) legendEl.style.display = 'none';
+            closeAllMapDropdowns();
+            ensurePolygonsOnTop();
+        };
+    }
+
+    if (btnNdvi) {
+        btnNdvi.onclick = () => {
+            clearAllBaseLayers();
+            fieldsMap.addLayer(esriBaseLayer);
+            fieldsMap.addLayer(sentinelNdviWmsLayer);
+            currentBaseLayer = 'sentinel-ndvi';
+            resetBtnStyles();
+            btnNdvi.style.background = '#15803D';
+            if (activeLayerLabel) activeLayerLabel.textContent = '🌿 NDVI';
+            if (legendEl) legendEl.style.display = 'block';
+            closeAllMapDropdowns();
+            ensurePolygonsOnTop();
+        };
+    }
+
+    if (btnTrueColor) {
+        btnTrueColor.onclick = () => {
+            clearAllBaseLayers();
+            fieldsMap.addLayer(esriBaseLayer);
+            fieldsMap.addLayer(sentinelTrueColorWmsLayer);
+            currentBaseLayer = 'sentinel-truecolor';
+            resetBtnStyles();
+            btnTrueColor.style.background = '#2E7D32';
+            if (activeLayerLabel) activeLayerLabel.textContent = '🛰️ Sentinel';
+            if (legendEl) legendEl.style.display = 'none';
+            closeAllMapDropdowns();
+            ensurePolygonsOnTop();
+        };
+    }
+
+    if (btnMoisture) {
+        btnMoisture.onclick = () => {
+            clearAllBaseLayers();
+            fieldsMap.addLayer(esriBaseLayer);
+            fieldsMap.addLayer(sentinelMoistureWmsLayer);
+            currentBaseLayer = 'sentinel-moisture';
+            resetBtnStyles();
+            btnMoisture.style.background = '#1E40AF';
+            if (activeLayerLabel) activeLayerLabel.textContent = '💧 Drėgmė';
+            if (legendEl) legendEl.style.display = 'none';
+            closeAllMapDropdowns();
+            ensurePolygonsOnTop();
+        };
+    }
+
+    if (btnStreet) {
+        btnStreet.onclick = () => {
+            clearAllBaseLayers();
+            fieldsMap.addLayer(streetLayer);
+            currentBaseLayer = 'street';
+            resetBtnStyles();
+            btnStreet.style.background = '#334155';
+            if (activeLayerLabel) activeLayerLabel.textContent = '🗺️ Keliai';
+            if (legendEl) legendEl.style.display = 'none';
+            closeAllMapDropdowns();
+            ensurePolygonsOnTop();
+        };
+    }
+
+    const siloBtn = document.getElementById('btn-map-place-silo');
+    const solarBtn = document.getElementById('btn-map-place-solar');
+    const infraTxt = document.getElementById('infra-trigger-txt');
+
+    if (siloBtn) {
+        siloBtn.onclick = () => {
+            closeAllMapDropdowns();
+            if (!auth.currentUser) {
+                showBottomToast("Prisijunkite, kad galėtumėte pažymėti grūdų bokštą!", "warning");
+                return;
+            }
+            stopDrawing();
+            placingInfraType = 'silo';
+            fieldsMap.getContainer().style.cursor = 'crosshair';
+            if (infraTrigger) {
+                infraTrigger.style.background = '#0284C7';
+                infraTrigger.style.color = '#FFFFFF';
+                infraTrigger.style.borderColor = '#FFFFFF';
+            }
+            if (infraTxt) infraTxt.textContent = '🛢️ Taškas (✕)';
+            showBottomToast("🛢️ Spustelėkite ant žemėlapio, kur stovi jūsų Grūdų bokštas!", "info");
+        };
+    }
+
+    if (solarBtn) {
+        solarBtn.onclick = () => {
+            closeAllMapDropdowns();
+            if (!auth.currentUser) {
+                showBottomToast("Prisijunkite, kad galėtumėte pažymėti saulės elektrinę!", "warning");
+                return;
+            }
+            stopDrawing();
+            placingInfraType = 'solar';
+            fieldsMap.getContainer().style.cursor = 'crosshair';
+            if (infraTrigger) {
+                infraTrigger.style.background = '#D97706';
+                infraTrigger.style.color = '#FFFFFF';
+                infraTrigger.style.borderColor = '#FFFFFF';
+            }
+            if (infraTxt) infraTxt.textContent = '☀️ Taškas (✕)';
+            showBottomToast("☀️ Spustelėkite ant žemėlapio, kur yra jūsų Saulės elektrinė!", "info");
+        };
+    }
+
+    const fsBtn = document.getElementById('btn-map-fullscreen');
+    if (fsBtn) {
+        fsBtn.onclick = () => {
+            closeAllMapDropdowns();
+            toggleMapFullscreen();
+        };
+    }
+}
+
+function resetInfraButtonsStyle() {
+    const infraTrigger = document.getElementById('btn-map-infra-trigger');
+    const infraTxt = document.getElementById('infra-trigger-txt');
+    if (infraTrigger) {
+        infraTrigger.style.background = 'linear-gradient(135deg, #2E7D32 0%, #16A34A 100%)';
+        infraTrigger.style.color = '#FFFFFF';
+        infraTrigger.style.borderColor = 'rgba(255,255,255,0.35)';
+    }
+    if (infraTxt) infraTxt.textContent = '➕ Pridėti';
+}
+
+function toggleMapFullscreen() {
+    const cardEl = document.getElementById('fields-map-card-container');
+    const mapEl = document.getElementById('fields-map');
+    const topControls = document.getElementById('fields-top-controls');
+    const bottomStatus = document.getElementById('fields-bottom-status');
+    const fsIcon = document.getElementById('fs-icon');
+    const fsBtn = document.getElementById('btn-map-fullscreen');
+    if (!mapEl || !fieldsMap) return;
+
+    const targetContainer = cardEl || mapEl;
+    isMapFullscreen = !isMapFullscreen;
+
+    if (isMapFullscreen) {
+        targetContainer.classList.add('is-map-fullscreen');
+        targetContainer.style.position = 'fixed';
+        targetContainer.style.inset = '0';
+        targetContainer.style.width = '100%';
+        targetContainer.style.height = '100dvh';
+        targetContainer.style.zIndex = '9990';
+        targetContainer.style.borderRadius = '0';
+        targetContainer.style.border = 'none';
+        targetContainer.style.padding = '0';
+        targetContainer.style.margin = '0';
+
+        if (topControls) topControls.style.display = 'none';
+        if (bottomStatus) bottomStatus.style.display = 'none';
+
+        mapEl.style.flex = '1 1 auto';
+        mapEl.style.borderRadius = '0';
+        mapEl.style.border = 'none';
+
+        if (fsIcon) fsIcon.textContent = '✕';
+        if (fsBtn) {
+            fsBtn.style.background = '#DC2626';
+            fsBtn.style.borderColor = '#FCA5A5';
+            fsBtn.title = 'Sumažinti ekraną';
+        }
+    } else {
+        targetContainer.classList.remove('is-map-fullscreen');
+        targetContainer.style.position = '';
+        targetContainer.style.inset = '';
+        targetContainer.style.width = '';
+        targetContainer.style.height = '';
+        targetContainer.style.zIndex = '';
+        targetContainer.style.borderRadius = '';
+        targetContainer.style.border = '';
+        targetContainer.style.padding = '';
+        targetContainer.style.margin = '';
+
+        if (topControls) topControls.style.display = '';
+        if (bottomStatus) bottomStatus.style.display = '';
+
+        mapEl.style.flex = '';
+        mapEl.style.borderRadius = '';
+        mapEl.style.border = '';
+
+        if (fsIcon) fsIcon.textContent = '⛶';
+        if (fsBtn) {
+            fsBtn.style.background = 'rgba(15,18,15,0.94)';
+            fsBtn.style.borderColor = '#2E7D32';
+            fsBtn.title = 'Pilnas ekranas';
+        }
+    }
+
+    setTimeout(() => {
+        if (fieldsMap) fieldsMap.invalidateSize();
+    }, 150);
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isMapFullscreen) {
+        toggleMapFullscreen();
+    }
+});
+
 async function loadCloudMachinesForMainMap() {
     const user = auth.currentUser;
     if (!user) return;
@@ -271,7 +737,7 @@ async function loadCloudMachinesForMainMap() {
 }
 
 // ============================================================================
-// 🛰️ UNIVERSALUS KABINOS TELEMETRIJOS PULTAS TIESIAI ANT „MANO LAUKAI“ ŽEMĖLAPIO
+// 🛰️ UNIVERSALUS KABINOS TELEMETRIJOS PULTAS
 // ============================================================================
 function ensureUniversalTractorCockpitDrawer() {
     const mapEl = document.getElementById('fields-map');
@@ -279,11 +745,10 @@ function ensureUniversalTractorCockpitDrawer() {
 
     const drawerHtml = `
         <div id="map-universal-cockpit-drawer" class="hidden" style="position: absolute; top: 52px; right: 10px; bottom: 10px; width: 355px; max-width: calc(100% - 20px); z-index: 1200; background: rgba(15, 20, 15, 0.96); border: 2px solid #2E7D32; border-radius: 18px; padding: 14px; box-shadow: 0 20px 50px rgba(0,0,0,0.85); backdrop-filter: blur(10px); display: none; flex-direction: column; justify-content: space-between; overflow-y: auto; color: #F8FAFC; font-family: 'Inter', sans-serif;">
-            
             <div>
                 <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 10px; margin-bottom: 10px;">
                     <div style="display: flex; align-items: center; gap: 10px;">
-                        <div id="uc-icon" style="width: 40px; height: 40px; border-radius: 12px; background: rgba(34, 197, 94, 0.18); border: 1.5px solid #22C55E; display: flex; align-items: center; justify-content: center; font-size: 20px; shrink: 0;">🚜</div>
+                        <div id="uc-icon" style="width: 40px; height: 40px; border-radius: 12px; background: rgba(34, 197, 94, 0.18); border: 1.5px solid #22C55E; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0;">🚜</div>
                         <div>
                             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                                 <span id="uc-terminal-label" style="font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; color: #4ADE80;">CommandCenter™ 4600</span>
@@ -293,7 +758,7 @@ function ensureUniversalTractorCockpitDrawer() {
                             <span id="uc-sub" style="font-size: 10px; color: #94A3B8; font-family: monospace; display: block;">VIN: 1RW8370PPRD094512 • StarFire™ RTK</span>
                         </div>
                     </div>
-                    <button type="button" id="btn-close-uc-drawer" style="width: 30px; height: 30px; border-radius: 8px; background: rgba(239,68,68,0.18); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.4); font-size: 16px; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; shrink: 0;" title="Uždaryti pultą">&times;</button>
+                    <button type="button" id="btn-close-uc-drawer" style="width: 30px; height: 30px; border-radius: 8px; background: rgba(239,68,68,0.18); color: #FCA5A5; border: 1px solid rgba(239,68,68,0.4); font-size: 16px; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0;" title="Uždaryti pultą">&times;</button>
                 </div>
 
                 <div style="background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; font-size: 11px; display: flex; align-items: center; justify-content: space-between;">
@@ -471,7 +936,7 @@ function updateUniversalCockpitHud() {
 }
 
 // ============================================================================
-// 👁️ 6 SLUOKSNIŲ ĮJUNGIMO / IŠJUNGIMO VALDYMAS
+// 👁️ 6 SLUOKSNIŲ VALDYMAS (DROPDOWN MENIU ŽEMĖLAPIO VIDUJE)
 // ============================================================================
 function applyLayerVisibilityToMap() {
     if (!fieldsMap) return;
@@ -499,47 +964,91 @@ function applyLayerVisibilityToMap() {
 
 function setupVisibilityToggleButtons() {
     const updateButtonsUi = () => {
+        let activeCount = 0;
         document.querySelectorAll('.map-vis-toggle-btn').forEach(btn => {
             const key = btn.getAttribute('data-layer-toggle');
             const isOn = !!layerVisibility[key];
+            const badge = btn.querySelector('.vis-check-badge');
             if (isOn) {
-                btn.style.background = '#2E7D32';
+                activeCount++;
+                btn.style.background = 'rgba(46, 125, 50, 0.25)';
                 btn.style.color = '#FFFFFF';
-                btn.style.borderColor = '#1B5E20';
-                btn.style.opacity = '1';
+                btn.style.borderColor = '#2E7D32';
+                if (badge) {
+                    badge.textContent = '✓ ON';
+                    badge.style.color = '#4ADE80';
+                }
             } else {
-                btn.style.background = 'var(--bg-surface)';
-                btn.style.color = 'var(--text-muted)';
-                btn.style.borderColor = 'var(--border-color)';
-                btn.style.opacity = '0.75';
+                btn.style.background = 'rgba(255,255,255,0.03)';
+                btn.style.color = '#94A3B8';
+                btn.style.borderColor = 'rgba(255,255,255,0.12)';
+                if (badge) {
+                    badge.textContent = 'OFF';
+                    badge.style.color = '#64748B';
+                }
             }
         });
+        const countBadge = document.getElementById('vis-active-count');
+        if (countBadge) countBadge.textContent = `${activeCount}/6`;
     };
 
     updateButtonsUi();
 
+    const visTrigger = document.getElementById('btn-toggle-vis-dropdown');
+    const visDropdown = document.getElementById('vis-layers-dropdown');
+
+    if (visTrigger && visDropdown) {
+        visTrigger.onclick = (e) => {
+            e.stopPropagation();
+            const layerMenu = document.getElementById('map-layer-dropdown-menu');
+            const infraMenu = document.getElementById('map-infra-dropdown-menu');
+            if (layerMenu) layerMenu.style.display = 'none';
+            if (infraMenu) infraMenu.style.display = 'none';
+
+            const isOpen = visDropdown.style.display === 'flex';
+            visDropdown.style.display = isOpen ? 'none' : 'flex';
+        };
+    }
+
+    if (!window._jurgisVisOutsideClickBound) {
+        document.addEventListener('click', (e) => {
+            const dd = document.getElementById('vis-layers-dropdown');
+            const tr = document.getElementById('btn-toggle-vis-dropdown');
+            if (dd && dd.style.display === 'flex') {
+                if (!dd.contains(e.target) && (!tr || !tr.contains(e.target))) {
+                    dd.style.display = 'none';
+                }
+            }
+        });
+        window._jurgisVisOutsideClickBound = true;
+    }
+
     document.querySelectorAll('.map-vis-toggle-btn').forEach(btn => {
-        btn.onclick = () => {
+        btn.onclick = (e) => {
+            e.stopPropagation();
             const key = btn.getAttribute('data-layer-toggle');
             layerVisibility[key] = !layerVisibility[key];
             try {
                 localStorage.setItem('jurgis_map_layer_vis', JSON.stringify(layerVisibility));
-            } catch (e) {}
+            } catch (err) {}
             updateButtonsUi();
             applyLayerVisibilityToMap();
         };
     });
 
-    // Paspaudus „🎯 Kur traktorius?“ paeiliui peršoka per visas mašinas (John Deere 8R 370 -> Kombainiukas -> ...)
     const focusTractorBtn = document.getElementById('btn-focus-map-tractor');
     if (focusTractorBtn) {
-        focusTractorBtn.onclick = () => {
+        focusTractorBtn.onclick = (e) => {
+            e.stopPropagation();
             if (!layerVisibility.tractors) {
                 layerVisibility.tractors = true;
                 updateButtonsUi();
                 applyLayerVisibilityToMap();
             }
-            if (mapUnitsList.length === 0) return;
+            if (mapUnitsList.length === 0) {
+                showBottomToast("Šiuo metu nėra aktyvios GPS technikos.", "info");
+                return;
+            }
 
             const drawer = document.getElementById('map-universal-cockpit-drawer');
             const isDrawerOpen = drawer && drawer.style.display !== 'none';
@@ -557,7 +1066,7 @@ function setupVisibilityToggleButtons() {
 }
 
 // ============================================================================
-// 🚜 GYVI TRAKTORIAI IR KOMBAINAI PAGRINDINIAME „MANO LAUKAI“ ŽEMĖLAPYJE
+// 🚜 GYVI TRAKTORIAI IR KOMBAINAI ŽEMĖLAPYJE
 // ============================================================================
 function initAndStartMapTractor() {
     if (!tractorsLayer || !fieldsMap) return;
@@ -565,10 +1074,8 @@ function initAndStartMapTractor() {
     mapUnitsList = [];
 
     const validFields = cachedFieldsList.filter(f => f.polygonCoordinates && f.polygonCoordinates.length >= 3);
-
-    // Jei iš John Deere Cloud gavome tikras mašinas (pvz., John Deere 8R 370 ir Kombainiukas) – rodome jas visas!
     const rawMachines = cachedDeereCloudMachines;
-        if (rawMachines.length === 0) return;
+    if (rawMachines.length === 0) return;
 
     rawMachines.forEach((m, idx) => {
         const isComb = (m.category || '').toLowerCase().includes('combine') || (m.name || '').toLowerCase().includes('kombain') || (m.model || '').toUpperCase().includes('S7');
@@ -673,7 +1180,7 @@ function initAndStartMapTractor() {
 
         unitObj.trailLine = L.polyline(finalTrail, {
             color: isComb ? '#FACC15' : '#4ADE80',
-            weight: 5,
+            weight: 4,
             opacity: 0.85,
             dashArray: '8, 4',
             lineCap: 'round'
@@ -696,7 +1203,7 @@ function initAndStartMapTractor() {
         if (!fieldsMap || mapUnitsList.length === 0) return;
 
         mapUnitsList.forEach(u => {
-            if (u.isRealGps) return; // Tikrų JDLink koordinačių simuliatorius nejudina!
+            if (u.isRealGps) return;
             if (u.waypoints.length < 2) return;
 
             const nextIdx = (u.wpIdx + 1) % u.waypoints.length;
@@ -735,10 +1242,6 @@ function initAndStartMapTractor() {
             }
         });
 
-        const statusFooter = document.getElementById('fields-map-tractor-status');
-        if (statusFooter && mapUnitsList.length > 0) {
-            statusFooter.textContent = mapUnitsList.map(u => `${u.icon} ${u.name}: ${u.fieldName} (${u.speedKmh.toFixed(1)} km/h)`).join('  •  ');
-        }
         updateUniversalCockpitHud();
     }, 1200);
 }
@@ -749,10 +1252,10 @@ function getMapUnitIcon(u) {
         className: 'custom-fields-tractor-icon',
         html: `
             <div style="position: relative; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -50%); cursor: pointer;">
-                <div style="background: rgba(15, 23, 15, 0.95); color: #4ADE80; border: 1.5px solid ${borderCol}; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 900; white-space: nowrap; margin-bottom: 3px; box-shadow: 0 3px 10px rgba(0,0,0,0.75); font-family: monospace;">
-                    ${u.icon} ${u.name} • ${u.speedKmh.toFixed(1)} km/h
+                <div class="tractor-name-pill" style="background: rgba(15, 23, 15, 0.95); color: #4ADE80; border: 1.5px solid ${borderCol}; padding: 2px 6px; border-radius: 999px; font-size: 9px; font-weight: 900; white-space: nowrap; margin-bottom: 3px; box-shadow: 0 3px 10px rgba(0,0,0,0.75); font-family: monospace;">
+                    ${u.name} • ${u.speedKmh.toFixed(1)} km/h
                 </div>
-                <div style="width: 38px; height: 38px; border-radius: 50%; background: radial-gradient(circle, #16A34A 0%, #14532D 100%); border: 2.5px solid #FACC15; box-shadow: 0 0 18px rgba(34, 197, 94, 0.9); display: flex; align-items: center; justify-content: center; font-size: 19px;">
+                <div style="width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle, #16A34A 0%, #14532D 100%); border: 2px solid #FACC15; box-shadow: 0 0 14px rgba(34, 197, 94, 0.85); display: flex; align-items: center; justify-content: center; font-size: 17px;">
                     ${u.icon}
                 </div>
             </div>
@@ -761,169 +1264,6 @@ function getMapUnitIcon(u) {
         iconAnchor: [0, 0]
     });
 }
-
-// 🌟 KAIRYSIS VALDYMO BLOKAS: PILNAS EKRANAS + BOKŠTO IR SAULĖS ELEKTRINĖS ŽYMĖJIMAS
-function addToolsAndFullscreenControl() {
-    const ToolsControl = L.Control.extend({
-        options: { position: 'topleft' },
-        onAdd: function () {
-            const container = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
-            container.style.border = 'none';
-            container.style.background = 'transparent';
-
-            container.innerHTML = `
-                <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 6px;">
-                    <button type="button" id="btn-map-fullscreen" style="background: rgba(15,18,15,0.95); color: #FFFFFF; border: 2px solid #2E7D32; padding: 6px 10px; border-radius: 10px; font-weight: 800; font-size: 11px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.7); display: flex; align-items: center; gap: 6px; white-space: nowrap;">
-                        <span id="fs-icon" style="font-size: 14px;">⛶</span> <span id="fs-text">Pilnas ekranas</span>
-                    </button>
-
-                    <button type="button" id="btn-map-place-silo" style="background: rgba(15,18,15,0.95); color: #38BDF8; border: 1.5px solid #0284C7; padding: 6px 10px; border-radius: 10px; font-weight: 800; font-size: 11px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.7); display: flex; align-items: center; gap: 6px; white-space: nowrap;">
-                        <span style="font-size: 14px;">🛢️</span> <span>+Bokštas</span>
-                    </button>
-
-                    <button type="button" id="btn-map-place-solar" style="background: rgba(15,18,15,0.95); color: #FBBF24; border: 1.5px solid #D97706; padding: 6px 10px; border-radius: 10px; font-weight: 800; font-size: 11px; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.7); display: flex; align-items: center; gap: 6px; white-space: nowrap;">
-                        <span style="font-size: 14px;">☀️</span> <span>+Saulės el.</span>
-                    </button>
-                </div>
-            `;
-
-            L.DomEvent.disableClickPropagation(container);
-
-            setTimeout(() => {
-                const fsBtn = document.getElementById('btn-map-fullscreen');
-                const siloBtn = document.getElementById('btn-map-place-silo');
-                const solarBtn = document.getElementById('btn-map-place-solar');
-
-                if (fsBtn) {
-                    fsBtn.onclick = () => toggleMapFullscreen();
-                }
-
-                if (siloBtn) {
-                    siloBtn.onclick = () => {
-                        if (!auth.currentUser) {
-                            showBottomToast("Prisijunkite, kad galėtumėte pažymėti grūdų bokštą!", "warning");
-                            return;
-                        }
-                        if (placingInfraType === 'silo') {
-                            placingInfraType = null;
-                            fieldsMap.getContainer().style.cursor = '';
-                            resetInfraButtonsStyle();
-                        } else {
-                            stopDrawing();
-                            placingInfraType = 'silo';
-                            fieldsMap.getContainer().style.cursor = 'crosshair';
-                            resetInfraButtonsStyle();
-                            siloBtn.style.background = '#0284C7';
-                            siloBtn.style.color = '#FFFFFF';
-                            showBottomToast("🛢️ Spustelėkite ant žemėlapio, kur stovi jūsų Grūdų bokštas!", "info");
-                        }
-                    };
-                }
-
-                if (solarBtn) {
-                    solarBtn.onclick = () => {
-                        if (!auth.currentUser) {
-                            showBottomToast("Prisijunkite, kad galėtumėte pažymėti saulės elektrinę!", "warning");
-                            return;
-                        }
-                        if (placingInfraType === 'solar') {
-                            placingInfraType = null;
-                            fieldsMap.getContainer().style.cursor = '';
-                            resetInfraButtonsStyle();
-                        } else {
-                            stopDrawing();
-                            placingInfraType = 'solar';
-                            fieldsMap.getContainer().style.cursor = 'crosshair';
-                            resetInfraButtonsStyle();
-                            solarBtn.style.background = '#D97706';
-                            solarBtn.style.color = '#FFFFFF';
-                            showBottomToast("☀️ Spustelėkite ant žemėlapio, kur yra jūsų Saulės elektrinė!", "info");
-                        }
-                    };
-                }
-            }, 100);
-
-            return container;
-        }
-    });
-
-    fieldsMap.addControl(new ToolsControl());
-}
-
-function resetInfraButtonsStyle() {
-    const siloBtn = document.getElementById('btn-map-place-silo');
-    const solarBtn = document.getElementById('btn-map-place-solar');
-    if (siloBtn) {
-        siloBtn.style.background = 'rgba(15,18,15,0.95)';
-        siloBtn.style.color = '#38BDF8';
-    }
-    if (solarBtn) {
-        solarBtn.style.background = 'rgba(15,18,15,0.95)';
-        solarBtn.style.color = '#FBBF24';
-    }
-}
-
-function toggleMapFullscreen() {
-    const cardEl = document.getElementById('fields-map-card-container');
-    const mapEl = document.getElementById('fields-map');
-    const fsIcon = document.getElementById('fs-icon');
-    const fsText = document.getElementById('fs-text');
-    const fsBtn = document.getElementById('btn-map-fullscreen');
-    if (!mapEl || !fieldsMap) return;
-
-    const targetContainer = cardEl || mapEl;
-    isMapFullscreen = !isMapFullscreen;
-
-    if (isMapFullscreen) {
-        targetContainer.style.position = 'fixed';
-        targetContainer.style.top = '0';
-        targetContainer.style.left = '0';
-        targetContainer.style.right = '0';
-        targetContainer.style.bottom = '0';
-        targetContainer.style.width = '100vw';
-        targetContainer.style.height = '100dvh';
-        targetContainer.style.zIndex = '9990';
-        targetContainer.style.borderRadius = '0';
-        targetContainer.style.margin = '0';
-
-        mapEl.style.flex = '1 1 auto';
-        mapEl.style.height = '100%';
-        mapEl.style.minHeight = '300px';
-
-        if (fsIcon) fsIcon.textContent = '✕';
-        if (fsText) fsText.textContent = 'Sumažinti ekraną';
-        if (fsBtn) fsBtn.style.background = '#DC2626';
-    } else {
-        targetContainer.style.position = '';
-        targetContainer.style.top = '';
-        targetContainer.style.left = '';
-        targetContainer.style.right = '';
-        targetContainer.style.bottom = '';
-        targetContainer.style.width = '';
-        targetContainer.style.height = '';
-        targetContainer.style.zIndex = '';
-        targetContainer.style.borderRadius = '';
-        targetContainer.style.margin = '';
-
-        mapEl.style.flex = '';
-        mapEl.style.height = '520px';
-        mapEl.style.minHeight = '520px';
-
-        if (fsIcon) fsIcon.textContent = '⛶';
-        if (fsText) fsText.textContent = 'Pilnas ekranas';
-        if (fsBtn) fsBtn.style.background = 'rgba(15,18,15,0.95)';
-    }
-
-    setTimeout(() => {
-        if (fieldsMap) fieldsMap.invalidateSize();
-    }, 150);
-}
-
-document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isMapFullscreen) {
-        toggleMapFullscreen();
-    }
-});
 
 function ensureInfraModalExists() {
     if (document.getElementById('map-infra-modal')) return;
@@ -1063,160 +1403,26 @@ async function deleteInfraItem(type, id) {
     renderGarageMarker();
 }
 
-function addFloatingActionControl() {
-    const FabControl = L.Control.extend({
-        options: { position: 'bottomright' },
-        onAdd: function () {
-            const container = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
-            container.style.border = 'none';
-            container.style.background = 'transparent';
-
-            container.innerHTML = `
-                <div id="map-fab-wrap" style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px; margin-right: 12px;">
-                    <button type="button" id="btn-map-fab-add" style="width: 50px; height: 50px; border-radius: 50%; background: #2E7D32; color: #FFFFFF; font-size: 24px; font-weight: bold; border: 2.5px solid #FFFFFF; box-shadow: 0 4px 18px rgba(0,0,0,0.7); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s;" title="Brėžti naują lauką">
-                        ➕
-                    </button>
-                    <button type="button" id="btn-map-fab-save" style="display: none; width: 50px; height: 50px; border-radius: 50%; background: #16A34A; color: #FFFFFF; font-size: 24px; font-weight: bold; border: 2.5px solid #FFFFFF; box-shadow: 0 4px 18px rgba(0,0,0,0.7); cursor: pointer; align-items: center; justify-content: center; transition: all 0.2s;" title="Patvirtinti ir išsaugoti lauką">
-                        ✓
-                    </button>
-                    <button type="button" id="btn-map-fab-cancel" style="display: none; width: 40px; height: 40px; border-radius: 50%; background: #DC2626; color: #FFFFFF; font-size: 18px; font-weight: bold; border: 2.5px solid #FFFFFF; box-shadow: 0 4px 14px rgba(0,0,0,0.7); cursor: pointer; align-items: center; justify-content: center; transition: all 0.2s;" title="Atšaukti">
-                        ✕
-                    </button>
-                </div>
-            `;
-
-            L.DomEvent.disableClickPropagation(container);
-            return container;
-        }
-    });
-
-    fieldsMap.addControl(new FabControl());
-}
-
 export function updateFabUi(isDrawing) {
     isDrawingActive = isDrawing;
-    const addBtn = document.getElementById('btn-map-fab-add');
+    const infraMenu = document.getElementById('map-infra-dropdown-menu');
+    const infraTrigger = document.getElementById('btn-map-infra-trigger');
     const saveBtn = document.getElementById('btn-map-fab-save');
     const cancelBtn = document.getElementById('btn-map-fab-cancel');
 
-    if (addBtn && saveBtn && cancelBtn) {
+    if (infraMenu) infraMenu.style.display = 'none';
+
+    if (saveBtn && cancelBtn) {
         if (isDrawing) {
-            addBtn.style.display = 'none';
             saveBtn.style.display = 'flex';
             cancelBtn.style.display = 'flex';
+            if (infraTrigger) infraTrigger.style.display = 'none';
         } else {
-            addBtn.style.display = 'flex';
             saveBtn.style.display = 'none';
             cancelBtn.style.display = 'none';
+            if (infraTrigger) infraTrigger.style.display = 'flex';
         }
     }
-}
-
-function addLayerSwitchControl() {
-    const customControl = L.Control.extend({
-        options: { position: 'topright' },
-        onAdd: function () {
-            const container = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
-            container.innerHTML = `
-                <div style="background: rgba(15,18,15,0.95); padding: 5px; border-radius: 12px; border: 1.5px solid #2E7D32; display: flex; flex-wrap: wrap; gap: 4px; box-shadow: 0 6px 18px rgba(0,0,0,0.6);">
-                    <button id="btn-layer-sat" style="background: #2E7D32; color: #fff; border: none; padding: 5px 9px; border-radius: 8px; font-weight: 800; font-size: 11px; cursor: pointer;">🌍 Bazinė HD</button>
-                    <button id="btn-layer-ndvi" style="background: transparent; color: #4ADE80; border: 1px solid #2E7D32; padding: 5px 9px; border-radius: 8px; font-weight: 800; font-size: 11px; cursor: pointer;">🌿 NDVI</button>
-                    <button id="btn-layer-truecolor" style="background: transparent; color: #CBD5E1; border: none; padding: 5px 9px; border-radius: 8px; font-weight: 800; font-size: 11px; cursor: pointer;">🛰️ Sentinel</button>
-                    <button id="btn-layer-moisture" style="background: transparent; color: #60A5FA; border: none; padding: 5px 9px; border-radius: 8px; font-weight: 800; font-size: 11px; cursor: pointer;">💧 Drėgmė</button>
-                    <button id="btn-layer-street" style="background: transparent; color: #CBD5E1; border: none; padding: 5px 9px; border-radius: 8px; font-weight: 800; font-size: 11px; cursor: pointer;">🗺️ Keliai</button>
-                </div>
-            `;
-
-            L.DomEvent.disableClickPropagation(container);
-
-            setTimeout(() => {
-                const btnSat = document.getElementById('btn-layer-sat');
-                const btnNdvi = document.getElementById('btn-layer-ndvi');
-                const btnTrueColor = document.getElementById('btn-layer-truecolor');
-                const btnMoisture = document.getElementById('btn-layer-moisture');
-                const btnStreet = document.getElementById('btn-layer-street');
-                const legendEl = document.getElementById('map-ndvi-legend');
-
-                const resetBtnStyles = () => {
-                    [btnSat, btnNdvi, btnTrueColor, btnMoisture, btnStreet].forEach(b => {
-                        if (b) { b.style.background = 'transparent'; b.style.color = '#CBD5E1'; b.style.border = 'none'; }
-                    });
-                };
-
-                if (btnSat) {
-                    btnSat.onclick = () => {
-                        clearAllBaseLayers();
-                        fieldsMap.addLayer(esriBaseLayer);
-                        currentBaseLayer = 'satellite';
-                        resetBtnStyles();
-                        btnSat.style.background = '#2E7D32';
-                        btnSat.style.color = '#fff';
-                        if (legendEl) legendEl.style.display = 'none';
-                        ensurePolygonsOnTop();
-                    };
-                }
-
-                if (btnNdvi) {
-                    btnNdvi.onclick = () => {
-                        clearAllBaseLayers();
-                        fieldsMap.addLayer(esriBaseLayer);
-                        fieldsMap.addLayer(sentinelNdviWmsLayer);
-                        currentBaseLayer = 'sentinel-ndvi';
-                        resetBtnStyles();
-                        btnNdvi.style.background = '#15803D';
-                        btnNdvi.style.color = '#fff';
-                        if (legendEl) legendEl.style.display = 'block';
-                        ensurePolygonsOnTop();
-                    };
-                }
-
-                if (btnTrueColor) {
-                    btnTrueColor.onclick = () => {
-                        clearAllBaseLayers();
-                        fieldsMap.addLayer(esriBaseLayer);
-                        fieldsMap.addLayer(sentinelTrueColorWmsLayer);
-                        currentBaseLayer = 'sentinel-truecolor';
-                        resetBtnStyles();
-                        btnTrueColor.style.background = '#2E7D32';
-                        btnTrueColor.style.color = '#fff';
-                        if (legendEl) legendEl.style.display = 'none';
-                        ensurePolygonsOnTop();
-                    };
-                }
-
-                if (btnMoisture) {
-                    btnMoisture.onclick = () => {
-                        clearAllBaseLayers();
-                        fieldsMap.addLayer(esriBaseLayer);
-                        fieldsMap.addLayer(sentinelMoistureWmsLayer);
-                        currentBaseLayer = 'sentinel-moisture';
-                        resetBtnStyles();
-                        btnMoisture.style.background = '#1E40AF';
-                        btnMoisture.style.color = '#fff';
-                        if (legendEl) legendEl.style.display = 'none';
-                        ensurePolygonsOnTop();
-                    };
-                }
-
-                if (btnStreet) {
-                    btnStreet.onclick = () => {
-                        clearAllBaseLayers();
-                        fieldsMap.addLayer(streetLayer);
-                        currentBaseLayer = 'street';
-                        resetBtnStyles();
-                        btnStreet.style.background = '#334155';
-                        btnStreet.style.color = '#fff';
-                        if (legendEl) legendEl.style.display = 'none';
-                        ensurePolygonsOnTop();
-                    };
-                }
-            }, 100);
-
-            return container;
-        }
-    });
-
-    fieldsMap.addControl(new customControl());
 }
 
 function clearAllBaseLayers() {
@@ -1252,25 +1458,25 @@ function addNdviLegendControl() {
             container.id = 'map-ndvi-legend';
             container.style.display = 'none';
             container.innerHTML = `
-                <div style="background: rgba(15,18,15,0.95); padding: 8px 10px; border-radius: 10px; border: 1.5px solid #2E7D32; color: #fff; font-size: 10px; space-y: 4px; box-shadow: 0 4px 15px rgba(0,0,0,0.7); min-width: 190px;">
-                    <div style="font-weight: 800; font-size: 10px; text-transform: uppercase; color: #4ADE80; border-bottom: 1px solid #2E382E; padding-bottom: 3px; margin-bottom: 4px;">
-                        🌾 Sentinel-2 Agro NDVI
+                <div style="background: rgba(15,18,15,0.92); padding: 6px 8px; border-radius: 10px; border: 1.5px solid #2E7D32; color: #fff; font-size: 9px; box-shadow: 0 4px 15px rgba(0,0,0,0.7); min-width: 155px;">
+                    <div style="font-weight: 800; font-size: 9px; text-transform: uppercase; color: #4ADE80; border-bottom: 1px solid #2E382E; padding-bottom: 2px; margin-bottom: 3px;">
+                        🌾 Sentinel-2 NDVI
                     </div>
-                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
-                        <span style="display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: #15803D;"></span>
-                        <span style="font-weight: bold; margin-left: 6px; flex: 1;">0.70 – 1.0 (Vešli)</span>
+                    <div style="display: flex; align-items: center; margin-bottom: 2px;">
+                        <span style="display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: #15803D;"></span>
+                        <span style="font-weight: bold; margin-left: 5px;">0.70–1.0 (Vešli)</span>
                     </div>
-                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
-                        <span style="display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: #22C55E;"></span>
-                        <span style="font-weight: bold; margin-left: 6px; flex: 1;">0.55 – 0.70 (Sveika)</span>
+                    <div style="display: flex; align-items: center; margin-bottom: 2px;">
+                        <span style="display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: #22C55E;"></span>
+                        <span style="font-weight: bold; margin-left: 5px;">0.55–0.70 (Sveika)</span>
                     </div>
-                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
-                        <span style="display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: #FACC15;"></span>
-                        <span style="font-weight: bold; margin-left: 6px; flex: 1;">0.40 – 0.55 (Vidutinis)</span>
+                    <div style="display: flex; align-items: center; margin-bottom: 2px;">
+                        <span style="display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: #FACC15;"></span>
+                        <span style="font-weight: bold; margin-left: 5px;">0.40–0.55 (Vid.)</span>
                     </div>
-                    <div style="display: flex; align-items: center; justify-content: space-between;">
-                        <span style="display: inline-block; width: 12px; height: 12px; border-radius: 2px; background: #DC2626;"></span>
-                        <span style="font-weight: bold; margin-left: 6px; flex: 1;">< 0.25 (Plika dirva)</span>
+                    <div style="display: flex; align-items: center;">
+                        <span style="display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: #DC2626;"></span>
+                        <span style="font-weight: bold; margin-left: 5px;">&lt; 0.25 (Dirva)</span>
                     </div>
                 </div>
             `;
@@ -1294,18 +1500,25 @@ export function renderGarageMarker() {
 
         const garageIcon = L.divIcon({
             className: 'custom-garage-icon',
-            html: `<div style="background: #121412; border: 2.5px solid #FFD700; border-radius: 50%; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; font-size: 18px; box-shadow: 0 4px 15px rgba(0,0,0,0.8);">🏠</div>`,
-            iconSize: [36, 36],
-            iconAnchor: [18, 18]
+            html: `<div style="background: #121412; border: 2px solid #FFD700; border-radius: 50%; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; font-size: 16px; box-shadow: 0 4px 12px rgba(0,0,0,0.8);">🏠</div>`,
+            iconSize: [32, 32],
+            iconAnchor: [16, 16]
         });
 
         const marker = L.marker([lat, lng], { icon: garageIcon }).addTo(baseMarkerLayer);
 
         marker.bindTooltip(`
-            <div style="background: rgba(0,0,0,0.9); color: #FFD700; padding: 4px 8px; border-radius: 6px; border: 1px solid #FFD700; font-weight: bold; font-size: 11px; text-align: center;">
+            <div style="background: rgba(0,0,0,0.92); color: #FFD700; padding: 3px 7px; border-radius: 6px; border: 1px solid #FFD700; font-weight: bold; font-size: 10px; text-align: center;">
                 🚜 Mano ūkio bazė
             </div>
-        `, { permanent: true, direction: 'top', offset: [0, -15] });
+        `, { permanent: true, direction: 'top', offset: [0, -14], className: 'infra-map-tooltip' });
+
+        marker.bindPopup(`
+            <div style="font-family: sans-serif; font-size: 12px;">
+                <strong>🏠 Mano ūkio bazė</strong><br>
+                <span style="font-size: 10px; color: #64748B;">${lat.toFixed(4)}, ${lng.toFixed(4)}</span>
+            </div>
+        `);
 
         if (!hasCenteredOnGarage) {
             fieldsMap.setView([lat, lng], 14);
@@ -1319,18 +1532,18 @@ export function renderGarageMarker() {
             if (!silo.lat || !silo.lng) return;
             const siloIcon = L.divIcon({
                 className: 'custom-silo-map-icon',
-                html: `<div style="background: #0F172A; border: 2.5px solid #38BDF8; border-radius: 50%; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; font-size: 17px; box-shadow: 0 4px 12px rgba(0,0,0,0.85); cursor: pointer;">🛢️</div>`,
-                iconSize: [34, 34],
-                iconAnchor: [17, 17]
+                html: `<div style="background: #0F172A; border: 2px solid #38BDF8; border-radius: 50%; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; font-size: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.85); cursor: pointer;">🛢️</div>`,
+                iconSize: [30, 30],
+                iconAnchor: [15, 15]
             });
 
             const sMarker = L.marker([parseFloat(silo.lat), parseFloat(silo.lng)], { icon: siloIcon }).addTo(silosMarkerLayer);
 
             sMarker.bindTooltip(`
-                <div style="background: rgba(15,23,42,0.92); color: #38BDF8; padding: 3px 7px; border-radius: 6px; border: 1px solid #38BDF8; font-weight: 800; font-size: 10px; text-align: center;">
+                <div style="background: rgba(15,23,42,0.92); color: #38BDF8; padding: 2px 6px; border-radius: 6px; border: 1px solid #38BDF8; font-weight: 800; font-size: 10px; text-align: center;">
                     🛢️ ${silo.name}
                 </div>
-            `, { permanent: true, direction: 'top', offset: [0, -14] });
+            `, { permanent: true, direction: 'top', offset: [0, -13], className: 'infra-map-tooltip' });
 
             sMarker.bindPopup(`
                 <div style="font-family: sans-serif; font-size: 12px; min-width: 150px; padding: 2px;">
@@ -1350,18 +1563,18 @@ export function renderGarageMarker() {
             if (!sol.lat || !sol.lng) return;
             const solarIcon = L.divIcon({
                 className: 'custom-solar-map-icon',
-                html: `<div style="background: #1C1917; border: 2.5px solid #FBBF24; border-radius: 50%; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; font-size: 17px; box-shadow: 0 4px 12px rgba(0,0,0,0.85); cursor: pointer;">☀️</div>`,
-                iconSize: [34, 34],
-                iconAnchor: [17, 17]
+                html: `<div style="background: #1C1917; border: 2px solid #FBBF24; border-radius: 50%; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; font-size: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.85); cursor: pointer;">☀️</div>`,
+                iconSize: [30, 30],
+                iconAnchor: [15, 15]
             });
 
             const solMarker = L.marker([parseFloat(sol.lat), parseFloat(sol.lng)], { icon: solarIcon }).addTo(solarMarkerLayer);
 
             solMarker.bindTooltip(`
-                <div style="background: rgba(28,25,23,0.92); color: #FBBF24; padding: 3px 7px; border-radius: 6px; border: 1px solid #FBBF24; font-weight: 800; font-size: 10px; text-align: center;">
+                <div style="background: rgba(28,25,23,0.92); color: #FBBF24; padding: 2px 6px; border-radius: 6px; border: 1px solid #FBBF24; font-weight: 800; font-size: 10px; text-align: center;">
                     ☀️ ${sol.name} ${sol.powerKw ? `(${sol.powerKw} kW)` : ''}
                 </div>
-            `, { permanent: true, direction: 'top', offset: [0, -14] });
+            `, { permanent: true, direction: 'top', offset: [0, -13], className: 'infra-map-tooltip' });
 
             solMarker.bindPopup(`
                 <div style="font-family: sans-serif; font-size: 12px; min-width: 160px; padding: 2px;">
@@ -1409,7 +1622,7 @@ function renderPolygonsInternal() {
 
             const isSelected = f.id === cachedSelectedId;
             let strokeColor = isSelected ? '#FFD700' : '#00FF66';
-            let strokeWidth = isSelected ? 4 : 3;
+            let strokeWidth = isSelected ? 4 : 2.5;
 
             const polygon = L.polygon(latLngs, {
                 color: strokeColor,
@@ -1434,8 +1647,8 @@ function renderPolygonsInternal() {
                     icon: L.divIcon({
                         className: 'custom-field-label-tag',
                         html: `
-                            <div style="transform: translate(-50%, -100%); margin-top: -6px; background: rgba(0,0,0,0.92); color: #fff; padding: 3px 8px; border-radius: 6px; border: 1.5px solid ${strokeColor}; font-weight: 800; font-size: 10px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.8); white-space: nowrap; cursor: pointer;">
-                                <span>🌾 ${f.name}</span> • <span style="color: #4ADE80;">${f.areaHa} ha</span>
+                            <div style="transform: translate(-50%, -100%); margin-top: -5px; background: rgba(0,0,0,0.88); color: #fff; padding: 2px 6px; border-radius: 6px; border: 1px solid ${strokeColor}; font-weight: 800; font-size: 9px; text-align: center; box-shadow: 0 3px 10px rgba(0,0,0,0.75); white-space: nowrap; cursor: pointer;">
+                                <span>${f.name}</span> • <span style="color: #4ADE80;">${f.areaHa} ha</span>
                             </div>
                         `,
                         iconSize: [0, 0]
