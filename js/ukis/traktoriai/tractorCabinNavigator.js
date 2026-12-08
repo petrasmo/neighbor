@@ -1,5 +1,5 @@
 // js/ukis/traktoriai/tractorCabinNavigator.js
-import { showBottomToast, showDialog } from '../../core/ui.js';
+import { showBottomToast } from '../../core/ui.js';
 
 let navMap = null;
 let navTractorMarker = null;
@@ -8,11 +8,19 @@ let navLinesLayer = null;
 let navFieldBounds = null;
 let navWatchId = null;
 let navDemoTimer = null;
+let animFrameId = null;
 let wakeLockRef = null;
 let sharedAudioCtx = null;
 
+// 3D projekcijos duomenys (metrais nuo lauko centro)
+let fieldOrigin = { lat: 55.2885, lng: 23.9745, cosLat: 0.569 };
+let fieldPolyLocalM = []; // [{x, y}]
+let abSegmentsLocalM = []; // [{passNumber, ax, ay, bx, by, isTramline}]
+let paintedSwathsLocalM = []; // [{p1:{x,y}, p2:{x,y}, p3:{x,y}, p4:{x,y}, isTramline}]
+
 let navState = {
-    mode: 'phone', // 'phone' | 'rtk'
+    viewMode: '3d', // '3d' (John Deere 3D Kabina) | '2d' (Palydovinis žemėlapis)
+    mode: 'rtk', // 'phone' | 'rtk'
     soundEnabled: true,
     followTractor: true,
     isPainting: true,
@@ -20,6 +28,7 @@ let navState = {
     field: null,
     widthM: 6.0,
     angleDeg: 90,
+    shiftOffsetM: 0,
     tramlineEveryN: 0,
     category: 'Sėja',
     title: 'Lauko darbas',
@@ -27,12 +36,20 @@ let navState = {
     currentPassIdx: -1,
     coveredAreaHa: 0,
     speedKmh: 0,
+    headingDeg: 90,
+    targetHeadingDeg: 90,
     crossTrackM: 0,
+    gpsAccuracyM: 0.02,
+    tractorX: 0,
+    tractorY: 0,
+    prevX: null,
+    prevY: null,
     lastPaintPt: null,
+    lastPaintXY: null,
     kalmanLat: null,
     kalmanLng: null,
-    lastBeepedPass: -1,
-    lastOffTrackBeepMs: 0
+    lastOffTrackBeepMs: 0,
+    zoom3d: 1.0
 };
 
 function getAudioCtx() {
@@ -53,7 +70,6 @@ function playCabinTone(type = 'pass') {
     if (!ctx) return;
     try {
         if (type === 'tramline') {
-            // Technologinė vėžė: ryškus 3 tonų akordas
             [580, 780, 980].forEach((freq, i) => {
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
@@ -66,7 +82,6 @@ function playCabinTone(type = 'pass') {
                 osc.stop(ctx.currentTime + i * 0.13 + 0.11);
             });
         } else if (type === 'offtrack') {
-            // Nukrypimas nuo vagos: žemas įspėjamasis pyptelėjimas
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
             osc.type = 'sawtooth';
@@ -77,7 +92,6 @@ function playCabinTone(type = 'pass') {
             osc.start(ctx.currentTime);
             osc.stop(ctx.currentTime + 0.12);
         } else {
-            // Naujos vagos pradžia: švelnus trumpas kabinos "pypt"
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
             osc.type = 'sine';
@@ -104,8 +118,22 @@ function releaseScreenWakeLock() {
     }
 }
 
+function latLngToLocalXY(lat, lng) {
+    return {
+        x: (lng - fieldOrigin.lng) * 111320 * fieldOrigin.cosLat,
+        y: (lat - fieldOrigin.lat) * 111320
+    };
+}
+
+function localXYToLatLng(x, y) {
+    return [
+        fieldOrigin.lat + y / 111320,
+        fieldOrigin.lng + x / (111320 * fieldOrigin.cosLat)
+    ];
+}
+
 export function openTractorCabinNavigator(config) {
-    stopNavigatorLoops();
+    stopAllLoopsIncludingRender();
     const field = config.field;
     if (!field || !Array.isArray(field.polygonCoordinates) || field.polygonCoordinates.length < 3) {
         showBottomToast("Pirmiausia pasirinkite lauką su ribomis!", "warning");
@@ -117,16 +145,21 @@ export function openTractorCabinNavigator(config) {
     const tramlineEveryN = Number(config.tramlineEveryN || 0);
 
     navState.tramlineEveryN = tramlineEveryN;
-    const segments = buildFieldAbSegments(field, widthM, angleDeg);
+    navState.shiftOffsetM = 0;
+
+    const segments = buildFieldAbSegments(field, widthM, angleDeg, 0);
+    paintedSwathsLocalM = [];
 
     navState = {
         ...navState,
+        viewMode: '3d',
         followTractor: true,
         isPainting: true,
         isDemoRunning: false,
         field,
         widthM,
         angleDeg,
+        shiftOffsetM: 0,
         tramlineEveryN,
         category: config.category || 'Lauko darbas',
         title: config.title || `${config.category || 'Darbas'} • ${field.name}`,
@@ -134,196 +167,377 @@ export function openTractorCabinNavigator(config) {
         currentPassIdx: -1,
         coveredAreaHa: 0,
         speedKmh: 0,
+        headingDeg: angleDeg,
+        targetHeadingDeg: angleDeg,
         crossTrackM: 0,
+        gpsAccuracyM: 0.02,
+        tractorX: abSegmentsLocalM[0]?.ax || 0,
+        tractorY: abSegmentsLocalM[0]?.ay || 0,
+        prevX: null,
+        prevY: null,
         lastPaintPt: null,
+        lastPaintXY: null,
         kalmanLat: null,
         kalmanLng: null,
-        lastBeepedPass: -1,
-        lastOffTrackBeepMs: 0
+        lastOffTrackBeepMs: 0,
+        zoom3d: 1.0
     };
 
     ensureNavigatorDom();
     const modal = document.getElementById('tractor-cabin-nav-modal');
     if (modal) modal.style.display = 'flex';
     requestScreenWakeLock();
-    getAudioCtx(); // Aktyvuojame garsą paspaudimo metu
+    getAudioCtx();
 
     updateNavigatorHeaderUi();
+    applyViewModeUi();
+
     setTimeout(() => {
         initCabinMap();
+        resize3DCanvas();
         startDemoDrive();
-    }, 100);
+        start3DRenderLoop();
+    }, 80);
 }
 
 function ensureNavigatorDom() {
     if (document.getElementById('tractor-cabin-nav-modal')) return;
 
-    const ledBars = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5].map(idx =>
-        `<div id="nav-led-${idx}" class="cnav-led"></div>`
-    ).join('');
+    const jdTicks = [-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7].map(idx => {
+        const dirCls = idx < 0 ? 'jd-arrow-left' : (idx > 0 ? 'jd-arrow-right' : 'jd-tick-center');
+        return `<div id="nav-led-${idx}" class="jd-tick ${dirCls}"></div>`;
+    }).join('');
 
     const html = `
         <style>
             #tractor-cabin-nav-modal {
                 position: fixed;
                 inset: 0;
-                width: 100vw;
+                width: 100%;
                 height: 100dvh;
-                background: #080C08;
+                box-sizing: border-box;
+                background: #0A0E0A;
                 z-index: 99999;
                 display: none;
                 flex-direction: column;
                 justify-content: space-between;
                 user-select: none;
                 overflow: hidden;
+                font-family: system-ui, -apple-system, sans-serif;
             }
-            .cnav-top-bar {
-                background: #0F150F;
-                border-bottom: 2px solid #2E7D32;
-                padding: 10px 14px;
-                z-index: 30;
-                box-shadow: 0 8px 25px rgba(0,0,0,0.85);
+            .jd-top-chrome {
+                background: linear-gradient(180deg, #1a241b 0%, #0e140f 100%);
+                border-bottom: 2px solid #2e7d32;
+                padding: 8px 14px;
+                z-index: 40;
+                box-shadow: 0 6px 24px rgba(0,0,0,0.85);
+                box-sizing: border-box;
+                width: 100%;
             }
-            .cnav-lightbar-box {
-                background: #050705;
-                border: 1.5px solid #263326;
-                border-radius: 14px;
-                padding: 8px 10px;
-                margin-top: 8px;
-            }
-            .cnav-led-row {
-                display: flex;
-                gap: 5px;
+            .jd-lightbar-frame {
+                background: #0b0f0c;
+                border: 2px solid #334136;
+                border-radius: 12px;
+                padding: 6px 10px 8px 10px;
                 margin-top: 6px;
+                position: relative;
             }
-            .cnav-led {
+            .jd-lightbar-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                margin-bottom: 6px;
+            }
+            .jd-center-readout {
+                background: #16a34a;
+                color: #ffffff;
+                border: 2px solid #86efac;
+                border-radius: 8px;
+                padding: 2px 14px;
+                font-family: monospace;
+                font-weight: 900;
+                font-size: 16px;
+                letter-spacing: 0.03em;
+                box-shadow: 0 0 16px rgba(34, 197, 94, 0.55);
+                transition: all 0.12s ease;
+                white-space: nowrap;
+            }
+            .jd-center-readout.is-warn {
+                background: #eab308;
+                color: #0f172a;
+                border-color: #fef08a;
+                box-shadow: 0 0 16px rgba(234, 179, 8, 0.55);
+            }
+            .jd-center-readout.is-danger {
+                background: #dc2626;
+                color: #ffffff;
+                border-color: #fecaca;
+                box-shadow: 0 0 16px rgba(239, 68, 68, 0.65);
+            }
+            .jd-tick-strip {
+                display: flex;
+                align-items: center;
+                gap: 4px;
+                background: #171e19;
+                padding: 4px;
+                border-radius: 8px;
+                border: 1px solid #2a362d;
+            }
+            .jd-tick {
                 flex: 1;
-                height: 24px;
-                border-radius: 6px;
-                background: #1A211A;
-                border: 1px solid #2D382D;
-                transition: all 0.1s ease;
+                height: 26px;
+                background: #232d25;
+                transition: background 0.08s ease, filter 0.08s ease;
             }
-            .cnav-led.is-center-on {
-                background: #22C55E;
-                border: 2px solid #FFFFFF;
-                box-shadow: 0 0 16px #22C55E;
+            .jd-arrow-left {
+                clip-path: polygon(28% 0%, 100% 0%, 72% 50%, 100% 100%, 28% 100%, 0% 50%);
             }
-            .cnav-led.is-warn-on {
-                background: #F59E0B;
-                border: 1.5px solid #FEF3C7;
-                box-shadow: 0 0 12px #F59E0B;
+            .jd-arrow-right {
+                clip-path: polygon(0% 0%, 72% 0%, 100% 50%, 72% 100%, 0% 100%, 28% 50%);
             }
-            .cnav-led.is-danger-on {
-                background: #EF4444;
-                border: 1.5px solid #FEE2E2;
-                box-shadow: 0 0 12px #EF4444;
+            .jd-tick-center {
+                flex: 1.5;
+                height: 28px;
+                border-radius: 7px;
+                border: 2px solid #334036;
             }
-            .cnav-map-wrap {
+            .jd-tick.on-green {
+                background: #22c55e;
+                border-color: #ffffff;
+                filter: drop-shadow(0 0 10px #22c55e);
+            }
+            .jd-tick.on-yellow {
+                background: #f59e0b;
+                filter: drop-shadow(0 0 8px #f59e0b);
+            }
+            .jd-tick.on-red {
+                background: #ef4444;
+                filter: drop-shadow(0 0 10px #ef4444);
+            }.jd-tick {
+                flex: 1;
+                height: 26px;
+                background: #232d25;
+                transition: background 0.08s ease, filter 0.08s ease;
+            }
+            .jd-arrow-left {
+                clip-path: polygon(28% 0%, 100% 0%, 72% 50%, 100% 100%, 28% 100%, 0% 50%);
+            }
+            .jd-arrow-right {
+                clip-path: polygon(0% 0%, 72% 0%, 100% 50%, 72% 100%, 0% 100%, 28% 50%);
+            }
+            .jd-tick-center {
+                flex: 1.5;
+                height: 28px;
+                border-radius: 7px;
+                border: 2px solid #334036;
+            }
+            .jd-tick.on-green {
+                background: #22c55e;
+                border-color: #ffffff;
+                filter: drop-shadow(0 0 10px #22c55e);
+            }
+            .jd-tick.on-yellow {
+                background: #f59e0b;
+                filter: drop-shadow(0 0 8px #f59e0b);
+            }
+            .jd-tick.on-red {
+                background: #ef4444;
+                filter: drop-shadow(0 0 10px #ef4444);
+            }
+            .jd-viewport-wrap {
                 position: relative;
                 flex: 1 1 auto;
                 width: 100%;
-                background: #080C08;
+                min-height: 0;
+                background: #1a2634;
+                overflow: hidden;
             }
-            .cnav-hud-card {
+            #cabin-nav-3d-canvas {
+                display: block;
+                width: 100%;
+                height: 100%;
+            }
+            #cabin-nav-leaflet-map {
                 position: absolute;
-                top: 12px;
-                z-index: 1000;
-                background: rgba(10, 15, 10, 0.92);
-                border: 1.5px solid #2E7D32;
-                border-radius: 14px;
-                padding: 8px 12px;
-                color: #FFFFFF;
-                box-shadow: 0 6px 20px rgba(0,0,0,0.8);
-                pointer-events: none;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                display: none;
             }
-            .cnav-bottom-bar {
-                background: #0F150F;
-                border-top: 2px solid #263326;
-                padding: 10px 12px;
+            .jd-float-panel {
+                position: absolute;
+                z-index: 1000;
+                background: rgba(13, 19, 15, 0.88);
+                border: 1.5px solid rgba(74, 222, 128, 0.45);
+                border-radius: 14px;
+                padding: 8px 11px;
+                color: #ffffff;
+                box-shadow: 0 8px 24px rgba(0,0,0,0.7);
+                backdrop-filter: blur(6px);
+                box-sizing: border-box;
+            }
+            .jd-shift-btn {
+                height: 34px;
+                background: #1e2920;
+                border: 1px solid #3c4f40;
+                color: #ffffff;
+                border-radius: 9px;
+                font-weight: 800;
+                font-size: 11px;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding: 0 8px;
+                transition: all 0.12s ease;
+                white-space: nowrap;
+            }
+            .jd-shift-btn:active {
+                transform: scale(0.95);
+                background: #2e7d32;
+            }
+            .jd-bottom-dock {
+                background: linear-gradient(180deg, #162018 0%, #0b100c 100%);
+                border-top: 2px solid #2e7d32;
+                padding: 8px 12px;
                 display: grid;
-                grid-template-columns: repeat(3, 1fr);
-                gap: 10px;
-                z-index: 30;
+                grid-template-columns: repeat(4, 1fr);
+                gap: 8px;
+                z-index: 40;
+                box-sizing: border-box;
+                width: 100%;
+            }
+            @media (max-width: 640px) {
+                .jd-bottom-dock {
+                    grid-template-columns: repeat(2, 1fr);
+                }
             }
         </style>
 
         <div id="tractor-cabin-nav-modal">
-            <!-- 1. VIRŠUTINĖ KABINOS ŠVIESLENTĖ (LIGHTBAR HUD) -->
-            <div class="cnav-top-bar">
+            <!-- 1. VIRŠUTINĖ JOHN DEERE COMMANDCENTER JUOSTA + ŠVIESLENTĖ -->
+            <div class="jd-top-chrome">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
                         <span class="text-xl">🚜</span>
-                        <strong id="cabin-nav-title" class="font-oswald text-sm sm:text-lg font-bold uppercase text-white">KABINOS GPS</strong>
+                        <div>
+                            <strong id="cabin-nav-title" class="font-oswald text-sm sm:text-base font-bold uppercase text-white block leading-tight">KABINOS 3D GPS</strong>
+                            <span id="nav-hud-gps-badge" class="text-[11px] font-mono text-amber-400 font-bold">▶️ Demo važiavimas</span>
+                        </div>
                     </div>
 
-                    <div class="flex items-center gap-1.5" style="background:#161F16;padding:4px;border-radius:12px;border:1px solid #2D3D2D;">
-                        <button type="button" id="btn-nav-mode-phone" class="px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition" style="background:#2E7D32;color:#FFFFFF;">
-                            📱 1. Telefonas (±0.6m)
-                        </button>
-                        <button type="button" id="btn-nav-mode-rtk" class="px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer transition" style="background:transparent;color:#94A3B8;">
-                            🛰️ 3. RTK Pro (±2cm)
-                        </button>
-                        <button type="button" id="btn-nav-rtk-info" class="w-7 h-7 rounded-lg font-black text-xs cursor-pointer" style="background:rgba(245,158,11,0.2);color:#FBBF24;border:1px solid rgba(245,158,11,0.5);" title="Kaip gauti ±2 cm RTK tikslumą?">?</button>
-                    </div>
+                    <!-- 3D / 2D IR RTK REŽIMŲ PERJUNGIMAS -->
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <div class="flex items-center gap-1" style="background:#101711;padding:3px;border-radius:10px;border:1px solid #2c3d2f;">
+                            <button type="button" id="btn-nav-view-3d" class="px-2.5 py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition" style="background:#16a34a;color:#FFFFFF;">
+                                🕹️ 3D Kabina
+                            </button>
+                            <button type="button" id="btn-nav-view-2d" class="px-2.5 py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition" style="background:transparent;color:#94A3B8;">
+                                🗺️ 2D Palydovas
+                            </button>
+                        </div>
 
-                    <div class="flex items-center gap-2">
-                        <button type="button" id="btn-nav-toggle-sound" class="h-9 px-3 rounded-xl text-xs font-extrabold cursor-pointer" style="background:#1E291E;color:#4ADE80;border:1px solid #2E7D32;" title="Kabinos garsiniai signalai">
-                            🔊 Garsas ON
+                        <div class="flex items-center gap-1" style="background:#101711;padding:3px;border-radius:10px;border:1px solid #2c3d2f;">
+                            <button type="button" id="btn-nav-mode-phone" class="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold cursor-pointer transition" style="background:transparent;color:#94A3B8;">
+                                📱 Tel. (±0.6m)
+                            </button>
+                            <button type="button" id="btn-nav-mode-rtk" class="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold cursor-pointer transition" style="background:#F59E0B;color:#0F172A;">
+                                🛰️ RTK (±2cm)
+                            </button>
+                        </div>
+
+                        <button type="button" id="btn-nav-toggle-sound" class="h-8 px-2.5 rounded-lg text-[11px] font-extrabold cursor-pointer" style="background:#1e2920;color:#4ADE80;border:1px solid #2e7d32;">
+                            🔊 ON
                         </button>
-                        <button type="button" id="btn-close-cabin-nav" class="h-9 px-4 rounded-xl text-xs font-extrabold uppercase cursor-pointer" style="background:#DC2626;color:#FFFFFF;">
+                        <button type="button" id="btn-close-cabin-nav" class="h-8 px-3 rounded-lg text-[11px] font-extrabold uppercase cursor-pointer" style="background:#DC2626;color:#FFFFFF;">
                             ✕ Uždaryti
                         </button>
                     </div>
                 </div>
 
-                <!-- 11 SEGMENTŲ LED ŠVIESLENTĖ -->
-                <div class="cnav-lightbar-box">
-                    <div class="flex items-center justify-between text-xs sm:text-sm font-black px-1">
-                        <span id="nav-steer-left" class="font-mono" style="color:#475569;">◀◀ KAIRĖN</span>
-                        <span id="nav-cross-track-text" class="font-mono text-sm sm:text-lg tracking-wider" style="color:#4ADE80;">🎯 VAGOJE (0.00 m)</span>
-                        <span id="nav-steer-right" class="font-mono" style="color:#475569;">DEŠINĖN ▶▶</span>
+                <!-- JOHN DEERE 15 SEGMENTŲ ŠVIESLENTĖ (LIGHTBAR) -->
+                <div class="jd-lightbar-frame">
+                    <div class="jd-lightbar-header">
+                        <span id="nav-steer-left" class="font-mono text-xs sm:text-sm font-black" style="color:#475569;">◀◀ KAIRĖN</span>
+                        <div class="flex items-center gap-2">
+                            <span id="nav-heading-compass" class="font-mono text-xs font-bold text-slate-300 hidden sm:inline">🧭 90° R</span>
+                            <div id="nav-cross-track-text" class="jd-center-readout">🎯 0 cm</div>
+                            <span id="nav-hud-pass-mini" class="font-mono text-xs font-bold text-green-400">VAGA #1</span>
+                        </div>
+                        <span id="nav-steer-right" class="font-mono text-xs sm:text-sm font-black" style="color:#475569;">DEŠINĖN ▶▶</span>
                     </div>
-                    <div class="cnav-led-row">
-                        ${ledBars}
+                    <div class="jd-tick-strip">
+                        ${jdTicks}
                     </div>
                 </div>
 
-                <!-- 🔔 TECHNOLOGINĖS VĖŽĖS ALiarMAS -->
-                <div id="nav-tramline-alert" class="hidden font-black text-xs sm:text-sm uppercase tracking-wider py-2 px-3 rounded-xl text-center shadow-lg animate-pulse" style="margin-top:8px;background:#F59E0B;color:#0F172A;">
-                    🛤️ TECHNOLOGINĖ VĖŽĖ – UŽDARYKITE SĖJAMOSIOS VĖŽIŲ SKLENDES PURKŠTUVUI!
+                <!-- 🔔 TECHNOLOGINĖS VĖŽĖS ALIARMAS -->
+                <div id="nav-tramline-alert" class="hidden font-black text-xs sm:text-sm uppercase tracking-wider py-1.5 px-3 rounded-xl text-center shadow-lg animate-pulse" style="margin-top:6px;background:#F59E0B;color:#0F172A;">
+                    🛤️ TECHNOLOGINĖ VĖŽĖ – UŽDARYKITE VĖŽES PURKŠTUVUI!
                 </div>
             </div>
 
-            <!-- 2. PALYDOVINIS ŽEMĖLAPIS SU VAGOMIS -->
-            <div class="cnav-map-wrap">
-                <div id="cabin-nav-leaflet-map" style="width: 100%; height: 100%;"></div>
+            <!-- 2. PAGRINDINIS 3D KABINOS ARBA 2D ŽEMĖLAPIO EKRANAS -->
+            <div class="jd-viewport-wrap" id="cabin-nav-viewport-wrap">
+                <canvas id="cabin-nav-3d-canvas"></canvas>
+                <div id="cabin-nav-leaflet-map"></div>
 
-                <div class="cnav-hud-card" style="left: 12px;">
-                    <div class="text-[10px] text-slate-400 uppercase font-bold">Dabartinė vaga</div>
-                    <div id="nav-hud-pass" class="font-oswald text-xl sm:text-2xl font-black text-green-400 leading-tight">VAGA #1 / 1</div>
-                    <div id="nav-hud-gps-badge" class="text-[11px] font-mono text-amber-400">▶️ Demo važiavimas</div>
+                <!-- KAIRĖS PUSĖS JOHN DEERE TELEMETRIJOS SKYDAS -->
+                <div class="jd-float-panel" style="top: 12px; left: 14px; min-width: 142px; pointer-events: none;">
+                    <div class="text-[10px] text-slate-400 uppercase font-bold">Greitis & Padargas</div>
+                    <div id="nav-hud-speed" class="font-oswald text-2xl sm:text-3xl font-black text-white leading-tight">9.6 <span class="text-xs font-sans text-slate-400">km/h</span></div>
+                    <div class="mt-1 pt-1 border-t border-white/10 space-y-0.5 text-[11px] font-mono">
+                        <div class="flex justify-between gap-2">
+                            <span class="text-slate-400">Vaga:</span>
+                            <strong id="nav-hud-pass" class="text-green-400">#1 / 1</strong>
+                        </div>
+                        <div class="flex justify-between gap-2">
+                            <span class="text-slate-400">Plotis:</span>
+                            <strong id="nav-hud-width" class="text-sky-400">6.0 m</strong>
+                        </div>
+                        <div class="flex justify-between gap-2">
+                            <span class="text-slate-400">Plotas:</span>
+                            <strong id="nav-hud-area" class="text-amber-400">0.00 ha</strong>
+                        </div>
+                    </div>
                 </div>
 
-                <div class="cnav-hud-card" style="right: 12px; text-align: right;">
-                    <div class="text-[10px] text-slate-400 uppercase font-bold">Greitis ir Plotas</div>
-                    <div id="nav-hud-speed" class="font-oswald text-xl sm:text-2xl font-black text-white leading-tight">9.5 <span class="text-xs font-sans text-slate-400">km/h</span></div>
-                    <div id="nav-hud-area" class="text-[11px] font-mono text-green-400 font-bold">0.00 / 0.00 ha (0%)</div>
+                <!-- DEŠINĖS PUSĖS JOHN DEERE „SHIFT TRACK“ (LINIJOS PASTŪMIMAS) & ZOOM VALDIKLIAI -->
+                <div class="jd-float-panel" style="top: 12px; right: 16px; width: 146px;">
+                    <div class="text-[10px] text-amber-400 uppercase font-black text-center mb-1.5">Shift Track (Linija)</div>
+                    <div class="grid grid-cols-2 gap-1.5 mb-1.5">
+                        <button type="button" id="btn-shift-left" class="jd-shift-btn" title="Pastumti vagas 5 cm į kairę">◀ -5cm</button>
+                        <button type="button" id="btn-shift-right" class="jd-shift-btn" title="Pastumti vagas 5 cm į dešinę">+5cm ▶</button>
+                    </div>
+                    <button type="button" id="btn-shift-zero" class="jd-shift-btn w-full mb-1.5" style="background: rgba(34,197,94,0.22); border-color: #22c55e; color: #4ade80;" title="Pricentruoti vagą tiksliai po traktoriaus ratais (0 cm)">
+                        🎯 Centruoti (0)
+                    </button>
+                    <div id="lbl-shift-offset" class="text-[10px] font-mono text-center text-slate-400 mb-2">Poslinkis: 0 cm</div>
+
+                    <div id="box-3d-zoom-btns" class="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-white/10">
+                        <button type="button" id="btn-3d-zoom-out" class="jd-shift-btn" style="height: 30px;">➖</button>
+                        <button type="button" id="btn-3d-zoom-in" class="jd-shift-btn" style="height: 30px;">➕</button>
+                    </div>
                 </div>
             </div>
 
-            <!-- 3. APATINĖ DIDELIŲ MYGTUKŲ JUOSTA -->
-            <div class="cnav-bottom-bar">
-                <button type="button" id="btn-nav-toggle-gps" class="h-12 rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider shadow-lg cursor-pointer flex items-center justify-center gap-1.5" style="background:#0284C7;color:#FFFFFF;">
+            <!-- 3. APATINĖ JOHN DEERE KOMANDŲ JUOSTA -->
+            <div class="jd-bottom-dock">
+                <button type="button" id="btn-nav-toggle-gps" class="h-12 rounded-xl font-black text-xs uppercase tracking-wider shadow-lg cursor-pointer flex items-center justify-center gap-1.5" style="background:#0284C7;color:#FFFFFF;">
                     <span>📡</span> <span id="lbl-nav-gps-btn">Įjungti Tikrą GPS</span>
                 </button>
 
-                <button type="button" id="btn-nav-toggle-paint" class="h-12 rounded-xl font-black text-xs sm:text-sm uppercase tracking-wider shadow-lg cursor-pointer flex items-center justify-center gap-1.5" style="background:#16A34A;color:#FFFFFF;">
-                    <span id="icon-nav-paint">🟢</span> <span id="lbl-nav-paint">Dažo vagą (ON)</span>
+                <button type="button" id="btn-nav-toggle-paint" class="h-12 rounded-xl font-black text-xs uppercase tracking-wider shadow-lg cursor-pointer flex items-center justify-center gap-1.5" style="background:#16A34A;color:#FFFFFF;">
+                    <span id="icon-nav-paint">🟢</span> <span id="lbl-nav-paint">Darbas: ON (Dažo)</span>
                 </button>
 
-                <button type="button" id="btn-nav-center-tractor" class="h-12 rounded-xl font-extrabold text-xs sm:text-sm uppercase tracking-wider cursor-pointer flex items-center justify-center gap-1.5" style="background:#1E291E;color:#FFFFFF;border:1px solid #3A4D3A;">
-                    <span id="icon-nav-camera">🗺️</span> <span id="lbl-nav-camera">Visas Laukas</span>
+                <button type="button" id="btn-nav-clear-paint" class="h-12 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer flex items-center justify-center gap-1.5" style="background:#1e2920;color:#cbd5e1;border:1px solid #394d3d;">
+                    <span>🧹</span> <span>Išvalyti dažymą</span>
+                </button>
+
+                <button type="button" id="btn-nav-center-tractor" class="h-12 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer flex items-center justify-center gap-1.5" style="background:#1e2920;color:#FFFFFF;border:1px solid #394d3d;">
+                    <span id="icon-nav-camera">🗺️</span> <span id="lbl-nav-camera">Visas Laukas (2D)</span>
                 </button>
             </div>
         </div>
@@ -331,22 +545,34 @@ function ensureNavigatorDom() {
 
     document.body.insertAdjacentHTML('beforeend', html);
 
+    window.addEventListener('resize', resize3DCanvas);
+
     document.getElementById('btn-close-cabin-nav')?.addEventListener('click', () => {
-        stopNavigatorLoops();
+        stopAllLoopsIncludingRender();
         releaseScreenWakeLock();
         const modal = document.getElementById('tractor-cabin-nav-modal');
         if (modal) modal.style.display = 'none';
+    });
+
+    document.getElementById('btn-nav-view-3d')?.addEventListener('click', () => {
+        navState.viewMode = '3d';
+        applyViewModeUi();
+    });
+
+    document.getElementById('btn-nav-view-2d')?.addEventListener('click', () => {
+        navState.viewMode = '2d';
+        applyViewModeUi();
     });
 
     document.getElementById('btn-nav-toggle-sound')?.addEventListener('click', (e) => {
         navState.soundEnabled = !navState.soundEnabled;
         const btn = e.currentTarget;
         if (navState.soundEnabled) {
-            btn.textContent = "🔊 Garsas ON";
+            btn.textContent = "🔊 ON";
             btn.style.color = "#4ADE80";
             playCabinTone('pass');
         } else {
-            btn.textContent = "🔇 Garsas OFF";
+            btn.textContent = "🔇 OFF";
             btn.style.color = "#94A3B8";
         }
     });
@@ -354,38 +580,43 @@ function ensureNavigatorDom() {
     document.getElementById('btn-nav-mode-phone')?.addEventListener('click', () => {
         navState.mode = 'phone';
         updateModeButtonsUi();
-        showBottomToast("📱 Įjungtas 1 Lygis: Išmanusis telefonas su Kalmano filtru (±0.6 m)");
+        showBottomToast("📱 1 Lygis: Telefono GPS su Kalmano filtru (±0.6 m)");
     });
 
     document.getElementById('btn-nav-mode-rtk')?.addEventListener('click', () => {
         navState.mode = 'rtk';
         updateModeButtonsUi();
-        showBottomToast("🛰️ Įjungtas 3 Lygis: RTK Pro centimetrinis režimas (±2 cm LitPOS)");
+        showBottomToast("🛰️ 3 Lygis: RTK Pro centimetrinis režimas (±2 cm LitPOS • 10 Hz)");
     });
 
-    document.getElementById('btn-nav-rtk-info')?.addEventListener('click', () => {
-        showDialog(
-            "🛰️ 3 Lygis: Kaip gauti ±2 cm RTK tikslumą?",
-            `
-            <div class="text-left space-y-3 text-xs leading-relaxed">
-                <div class="p-3 bg-tractorBg rounded-xl border border-tractorBorder space-y-1">
-                    <strong class="text-green-400 block">📱 1 Lygis: Telefonas ant priekinio stiklo (0 €)</strong>
-                    <p class="text-slate-300">Naudoja telefono L1+L5 GPS lustą ir JurgisAgro Kalmano filtrą (~0.5–1.0 m tikslumas). Idealiai tinka purškimui (12–24 m), trąšų barstymui ir technologinių vėžių skaičiavimui.</p>
-                </div>
-                <div class="p-3 bg-amber-500/10 rounded-xl border border-amber-500/40 space-y-1">
-                    <strong class="text-amber-400 block">🛰️ 3 Lygis: Išorinė Bluetooth RTK antena + Nemokamas LitPOS (±2 cm)</strong>
-                    <p class="text-slate-300">Jei sėjai ar kultivavimui norite chirurginio <strong>±2 cm</strong> tikslumo, ant traktoriaus stogo magnetu uždedama Bluetooth RTK antena (pvz. <em>u-blox ZED-F9P</em>) ir sujungiama su nemokamu valstybiniu <strong>LitPOS</strong> tinklu. Švieslentė automatiškai persijungia į centimetrus!</p>
-                </div>
-            </div>
-            `,
-            "🛰️"
-        );
+    document.getElementById('btn-shift-left')?.addEventListener('click', () => shiftTrackLines(-0.05));
+    document.getElementById('btn-shift-right')?.addEventListener('click', () => shiftTrackLines(0.05));
+    document.getElementById('btn-shift-zero')?.addEventListener('click', () => {
+        shiftTrackLines(navState.crossTrackM);
+        showBottomToast("🎯 AB linija pricentruota tiksliai po traktoriaus centru (0 cm)!");
+    });
+
+    document.getElementById('btn-3d-zoom-in')?.addEventListener('click', () => {
+        navState.zoom3d = Math.min(1.6, +(navState.zoom3d + 0.15).toFixed(2));
+    });
+    document.getElementById('btn-3d-zoom-out')?.addEventListener('click', () => {
+        navState.zoom3d = Math.max(0.65, +(navState.zoom3d - 0.15).toFixed(2));
     });
 
     document.getElementById('btn-nav-toggle-paint')?.addEventListener('click', () => {
         navState.isPainting = !navState.isPainting;
         navState.lastPaintPt = null;
+        navState.lastPaintXY = null;
         updatePaintButtonUi();
+    });
+
+    document.getElementById('btn-nav-clear-paint')?.addEventListener('click', () => {
+        paintedSwathsLocalM = [];
+        navCoverageLayer?.clearLayers();
+        navState.coveredAreaHa = 0;
+        navState.lastPaintPt = null;
+        navState.lastPaintXY = null;
+        showBottomToast("🧹 Nudirbto ploto žymėjimas išvalytas");
     });
 
     document.getElementById('btn-nav-toggle-gps')?.addEventListener('click', () => {
@@ -394,17 +625,71 @@ function ensureNavigatorDom() {
     });
 
     document.getElementById('btn-nav-center-tractor')?.addEventListener('click', () => {
+        if (navState.viewMode === '3d') {
+            navState.viewMode = '2d';
+            navState.followTractor = false;
+            applyViewModeUi();
+            if (navMap && navFieldBounds) {
+                navMap.fitBounds(navFieldBounds, { padding: [30, 30], maxZoom: 18 });
+            }
+            return;
+        }
         navState.followTractor = !navState.followTractor;
         updateCameraButtonUi();
         if (!navMap) return;
         if (navState.followTractor && navTractorMarker) {
             navMap.setView(navTractorMarker.getLatLng(), 19, { animate: true });
-            showBottomToast("🚜 Kamera seka traktorių iš arti");
         } else if (navFieldBounds) {
-            navMap.fitBounds(navFieldBounds, { padding: [35, 35], maxZoom: 18, animate: true });
-            showBottomToast("🗺️ Rodomas visas laukas iš viršaus");
+            navMap.fitBounds(navFieldBounds, { padding: [30, 30], maxZoom: 18, animate: true });
         }
     });
+}
+
+function shiftTrackLines(deltaM) {
+    navState.shiftOffsetM = +(navState.shiftOffsetM + deltaM).toFixed(3);
+    navState.segments = buildFieldAbSegments(navState.field, navState.widthM, navState.angleDeg, navState.shiftOffsetM);
+    redraw2DLines();
+    const lbl = document.getElementById('lbl-shift-offset');
+    if (lbl) {
+        const cm = Math.round(navState.shiftOffsetM * 100);
+        lbl.textContent = `Poslinkis: ${cm > 0 ? '+' : ''}${cm} cm`;
+    }
+}
+
+function applyViewModeUi() {
+    const c3d = document.getElementById('cabin-nav-3d-canvas');
+    const m2d = document.getElementById('cabin-nav-leaflet-map');
+    const b3d = document.getElementById('btn-nav-view-3d');
+    const b2d = document.getElementById('btn-nav-view-2d');
+    const zoomBox = document.getElementById('box-3d-zoom-btns');
+
+    if (navState.viewMode === '3d') {
+        if (c3d) c3d.style.display = 'block';
+        if (m2d) m2d.style.display = 'none';
+        if (b3d) { b3d.style.background = '#16a34a'; b3d.style.color = '#ffffff'; }
+        if (b2d) { b2d.style.background = 'transparent'; b2d.style.color = '#94a3b8'; }
+        if (zoomBox) zoomBox.style.display = 'grid';
+        resize3DCanvas();
+    } else {
+        if (c3d) c3d.style.display = 'none';
+        if (m2d) m2d.style.display = 'block';
+        if (b2d) { b2d.style.background = '#16a34a'; b2d.style.color = '#ffffff'; }
+        if (b3d) { b3d.style.background = 'transparent'; b3d.style.color = '#94a3b8'; }
+        if (zoomBox) zoomBox.style.display = 'none';
+        setTimeout(() => navMap?.invalidateSize(), 60);
+    }
+    updateCameraButtonUi();
+}
+
+function resize3DCanvas() {
+    const canvas = document.getElementById('cabin-nav-3d-canvas');
+    const wrap = document.getElementById('cabin-nav-viewport-wrap');
+    if (!canvas || !wrap) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = wrap.clientWidth || window.innerWidth;
+    const h = wrap.clientHeight || 400;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
 }
 
 function updateCameraButtonUi() {
@@ -412,10 +697,15 @@ function updateCameraButtonUi() {
     const lbl = document.getElementById('lbl-nav-camera');
     const btn = document.getElementById('btn-nav-center-tractor');
     if (!icon || !lbl || !btn) return;
-    if (navState.followTractor) {
+
+    if (navState.viewMode === '3d') {
+        icon.textContent = "🗺️";
+        lbl.textContent = "Visas Laukas (2D)";
+        btn.style.background = "#1e2920";
+    } else if (navState.followTractor) {
         icon.textContent = "🗺️";
         lbl.textContent = "Visas Laukas";
-        btn.style.background = "#1E291E";
+        btn.style.background = "#1e2920";
     } else {
         icon.textContent = "🚜";
         lbl.textContent = "Sekti Traktorių";
@@ -450,23 +740,312 @@ function updatePaintButtonUi() {
         btn.style.background = '#16A34A';
         btn.style.color = '#FFFFFF';
         icon.textContent = "🟢";
-        lbl.textContent = "Dažo vagą (ON)";
+        lbl.textContent = "Darbas: ON (Dažo)";
     } else {
-        btn.style.background = '#1E291E';
+        btn.style.background = '#1e2920';
         btn.style.color = '#94A3B8';
         icon.textContent = "⚪";
-        lbl.textContent = "Galulaukė (Pauzė)";
+        lbl.textContent = "Galulaukė (OFF)";
     }
 }
 
 function updateNavigatorHeaderUi() {
     const tEl = document.getElementById('cabin-nav-title');
     if (tEl) tEl.textContent = `${navState.title} (${navState.widthM} m)`;
+    const wEl = document.getElementById('nav-hud-width');
+    if (wEl) wEl.textContent = `${navState.widthM.toFixed(1)} m`;
+    const shiftEl = document.getElementById('lbl-shift-offset');
+    if (shiftEl) shiftEl.textContent = `Poslinkis: 0 cm`;
     updateModeButtonsUi();
     updatePaintButtonUi();
     updateCameraButtonUi();
 }
 
+// ============================================================================
+// 🕹️ 3D JOHN DEERE COMMANDCENTER / GS3 PERSPEKTYVOS VARIKLIS (60 FPS CANVAS)
+// ============================================================================
+function start3DRenderLoop() {
+    if (animFrameId) cancelAnimationFrame(animFrameId);
+    const loop = () => {
+        const modal = document.getElementById('tractor-cabin-nav-modal');
+        if (!modal || modal.style.display === 'none') {
+            animFrameId = null;
+            return;
+        }
+        if (navState.viewMode === '3d') {
+            render3DJohnDeereFrame();
+        }
+        animFrameId = requestAnimationFrame(loop);
+    };
+    animFrameId = requestAnimationFrame(loop);
+}
+
+function render3DJohnDeereFrame() {
+    const canvas = document.getElementById('cabin-nav-3d-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    if (canvas.width < 20 || canvas.height < 20) {
+        resize3DCanvas();
+    }
+    const W = canvas.width;
+    const H = canvas.height;
+    if (W < 20 || H < 20) return;
+
+    let diffH = navState.targetHeadingDeg - navState.headingDeg;
+    while (diffH > 180) diffH -= 360;
+    while (diffH < -180) diffH += 360;
+    navState.headingDeg = (navState.headingDeg + diffH * 0.22 + 360) % 360;
+
+    const horizonY = H * 0.22;
+
+    // 1. MĖLYNAS JOHN DEERE DANGUS IR HORIZONTAS
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+    skyGrad.addColorStop(0, '#092452');
+    skyGrad.addColorStop(0.65, '#1d69c4');
+    skyGrad.addColorStop(1, '#9cd3ff');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, horizonY);
+
+    // 2. DIRVOS / LAUKO FONAS (KAIP JOHN DEERE GS3 PERSPEKTYVA)
+    const groundGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+    groundGrad.addColorStop(0, '#5a6d7e');
+    groundGrad.addColorStop(0.08, '#46545d');
+    groundGrad.addColorStop(0.35, '#2b3634');
+    groundGrad.addColorStop(1, '#1a2420');
+    ctx.fillStyle = groundGrad;
+    ctx.fillRect(0, horizonY, W, H - horizonY);
+
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, horizonY);
+    ctx.lineTo(W, horizonY);
+    ctx.stroke();
+
+    const headingRad = (navState.headingDeg * Math.PI) / 180;
+    const fwdX = Math.sin(headingRad);
+    const fwdY = Math.cos(headingRad);
+    const rightX = Math.cos(headingRad);
+    const rightY = -Math.sin(headingRad);
+
+    const camBackM = 11.5 / navState.zoom3d;
+    const camHeightM = 7.8 / navState.zoom3d;
+    const focalPx = Math.min(W, H) * 0.92;
+
+    const worldToCam = (wx, wy) => {
+        const dx = wx - navState.tractorX;
+        const dy = wy - navState.tractorY;
+        const rx = dx * rightX + dy * rightY;
+        const forwardFromTractor = dx * fwdX + dy * fwdY;
+        const rz = forwardFromTractor + camBackM;
+        return { rx, rz };
+    };
+
+    const projectCamPt = (rx, rz) => {
+        const z = Math.max(0.4, rz);
+        const sx = W * 0.5 + (rx / z) * focalPx;
+        const sy = horizonY + (camHeightM / z) * focalPx;
+        return { sx, sy, z };
+    };
+
+    const drawClippedLine3D = (ax, ay, bx, by, strokeStyle, lineWidth, dash = []) => {
+        let p1 = worldToCam(ax, ay);
+        let p2 = worldToCam(bx, by);
+        const zMin = 0.6;
+        if (p1.rz < zMin && p2.rz < zMin) return;
+        if (p1.rz < zMin) {
+            const t = (zMin - p1.rz) / (p2.rz - p1.rz);
+            p1 = { rx: p1.rx + (p2.rx - p1.rx) * t, rz: zMin };
+        } else if (p2.rz < zMin) {
+            const t = (zMin - p2.rz) / (p1.rz - p2.rz);
+            p2 = { rx: p2.rx + (p1.rx - p2.rx) * t, rz: zMin };
+        }
+        const s1 = projectCamPt(p1.rx, p1.rz);
+        const s2 = projectCamPt(p2.rx, p2.rz);
+        ctx.save();
+        ctx.strokeStyle = strokeStyle;
+        ctx.lineWidth = lineWidth;
+        if (dash.length) ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(s1.sx, s1.sy);
+        ctx.lineTo(s2.sx, s2.sy);
+        ctx.stroke();
+        ctx.restore();
+    };
+
+    const drawClippedPoly3D = (ptsWorld, fillStyle, strokeStyle = null, lineWidth = 1) => {
+        const zMin = 0.6;
+        const camPts = ptsWorld.map(p => worldToCam(p.x, p.y));
+        const clipped = [];
+        for (let i = 0; i < camPts.length; i++) {
+            const curr = camPts[i];
+            const next = camPts[(i + 1) % camPts.length];
+            const currIn = curr.rz >= zMin;
+            const nextIn = next.rz >= zMin;
+            if (currIn) clipped.push(curr);
+            if (currIn !== nextIn) {
+                const t = (zMin - curr.rz) / (next.rz - curr.rz);
+                clipped.push({
+                    rx: curr.rx + (next.rx - curr.rx) * t,
+                    rz: zMin
+                });
+            }
+        }
+        if (clipped.length < 3) return;
+        ctx.save();
+        ctx.beginPath();
+        clipped.forEach((cp, idx) => {
+            const sp = projectCamPt(cp.rx, cp.rz);
+            if (idx === 0) ctx.moveTo(sp.sx, sp.sy);
+            else ctx.lineTo(sp.sx, sp.sy);
+        });
+        ctx.closePath();
+        if (fillStyle) {
+            ctx.fillStyle = fillStyle;
+            ctx.fill();
+        }
+        if (strokeStyle) {
+            ctx.strokeStyle = strokeStyle;
+            ctx.lineWidth = lineWidth;
+            ctx.stroke();
+        }
+        ctx.restore();
+    };
+
+    // 3. TIKROJO LAUKO POLIGONO PAGRINDAS IR GELTONOS RIBOS 3D ERDVĖJE
+    if (fieldPolyLocalM.length >= 3) {
+        drawClippedPoly3D(fieldPolyLocalM, 'rgba(34, 92, 54, 0.34)', '#FACC15', 3);
+    }
+
+    // 4. NUDIRBTO PLOTO JUOSTOS (JOHN DEERE MĖLYNA PADENGIMO JUOSTA PASKUI PADARGĄ!)
+    for (let i = 0; i < paintedSwathsLocalM.length; i++) {
+        const sw = paintedSwathsLocalM[i];
+        const dx = sw.p1.x - navState.tractorX;
+        const dy = sw.p1.y - navState.tractorY;
+        if (dx * dx + dy * dy > 220 * 220) continue;
+
+        const fillCol = sw.isTramline
+            ? 'rgba(245, 158, 11, 0.55)'
+            : 'rgba(56, 189, 248, 0.52)';
+        drawClippedPoly3D([sw.p1, sw.p2, sw.p3, sw.p4], fillCol, 'rgba(125, 211, 252, 0.25)', 1);
+    }
+
+    // 5. VISOS LYGIAGREČIOS 3D VAGOS (AB LINIJOS)
+    abSegmentsLocalM.forEach((seg, idx) => {
+        const isCurrent = idx === navState.currentPassIdx;
+        if (isCurrent) {
+            drawClippedLine3D(seg.ax, seg.ay, seg.bx, seg.by, 'rgba(255, 255, 255, 0.28)', 11);
+            drawClippedLine3D(seg.ax, seg.ay, seg.bx, seg.by, '#FFFFFF', 4);
+        } else if (seg.isTramline) {
+            drawClippedLine3D(seg.ax, seg.ay, seg.bx, seg.by, '#F59E0B', 3, [12, 8]);
+        } else {
+            drawClippedLine3D(seg.ax, seg.ay, seg.bx, seg.by, 'rgba(203, 213, 225, 0.45)', 1.6);
+        }
+    });
+
+    // 6. 3D TRAKTORIUS SU TIKRO PLOČIO PADARGU (CENTRE APAČIOJE, KAIP JOHN DEERE!)
+    const tractorScreen = projectCamPt(0, camBackM);
+    const implLeftScreen = projectCamPt(-navState.widthM * 0.5, camBackM - 2.3);
+    const implRightScreen = projectCamPt(navState.widthM * 0.5, camBackM - 2.3);
+
+    const tx = tractorScreen.sx;
+    const ty = tractorScreen.sy;
+    const scale = Math.max(0.75, Math.min(1.5, (W / 900) * navState.zoom3d));
+
+    ctx.save();
+    // A) Padargo darbinė juosta
+    ctx.strokeStyle = navState.isPainting ? '#22C55E' : '#94A3B8';
+    ctx.lineWidth = Math.max(6, 9 * scale);
+    ctx.lineCap = 'round';
+    ctx.shadowColor = navState.isPainting ? '#22C55E' : 'transparent';
+    ctx.shadowBlur = navState.isPainting ? 16 : 0;
+    ctx.beginPath();
+    ctx.moveTo(implLeftScreen.sx, implLeftScreen.sy);
+    ctx.lineTo(implRightScreen.sx, implRightScreen.sy);
+    ctx.stroke();
+
+    // Jungtis nuo traktoriaus iki padargo
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = Math.max(3, 4 * scale);
+    ctx.beginPath();
+    ctx.moveTo(tx, ty + 14 * scale);
+    ctx.lineTo(tx, implLeftScreen.sy);
+    ctx.stroke();
+
+    // B) Šešėlis po traktoriumi
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.beginPath();
+    ctx.ellipse(tx, ty + 6 * scale, 26 * scale, 32 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // C) Galiniai platūs traktoriaus ratai
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    const rw = 11 * scale, rh = 26 * scale;
+    ctx.fillRect(tx - 24 * scale, ty - 4 * scale, rw, rh);
+    ctx.strokeRect(tx - 24 * scale, ty - 4 * scale, rw, rh);
+    ctx.fillRect(tx + 13 * scale, ty - 4 * scale, rw, rh);
+    ctx.strokeRect(tx + 13 * scale, ty - 4 * scale, rw, rh);
+
+    // D) Priekiniai siauresni ratai
+    const fw = 7 * scale, fh = 16 * scale;
+    ctx.fillRect(tx - 18 * scale, ty - 28 * scale, fw, fh);
+    ctx.fillRect(tx + 11 * scale, ty - 28 * scale, fw, fh);
+
+    // E) Žalias John Deere variklio kapotas
+    ctx.fillStyle = '#16a34a';
+    ctx.strokeStyle = '#86efac';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(tx - 10 * scale, ty - 34 * scale, 20 * scale, 30 * scale, 5 * scale);
+    ctx.fill();
+    ctx.stroke();
+
+    // Geltona juostelė ant kapoto
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(tx - 10 * scale, ty - 26 * scale, 20 * scale, 3 * scale);
+
+    // F) Kabina su stiklu ir geltonu RTK grybuku ant stogo
+    ctx.fillStyle = '#14532d';
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(tx - 14 * scale, ty - 10 * scale, 28 * scale, 24 * scale, 6 * scale);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(tx - 11 * scale, ty - 7 * scale, 22 * scale, 6 * scale);
+
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(tx, ty + 2 * scale, 5.5 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#14532d';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Nukrypimo linija į aktyvią AB vagą
+    if (Math.abs(navState.crossTrackM) > 0.02) {
+        const lineTarget = projectCamPt(-navState.crossTrackM, camBackM + 6);
+        ctx.strokeStyle = Math.abs(navState.crossTrackM) > (navState.mode === 'rtk' ? 0.08 : 0.4) ? '#ef4444' : '#facc15';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - 34 * scale);
+        ctx.lineTo(lineTarget.sx, lineTarget.sy);
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+// ============================================================================
+// 🗺️ 2D PALYDOVINIS ŽEMĖLAPIS (LEAFLET)
+// ============================================================================
 function initCabinMap() {
     const el = document.getElementById('cabin-nav-leaflet-map');
     if (!el || !window.L) return;
@@ -488,7 +1067,6 @@ function initCabinMap() {
         zoomControl: true
     });
 
-    // Jei vartotojas pats patempia žemėlapį – sustabdome auto-sekimą, kad galėtų apžiūrėti lauką
     navMap.on('dragstart', () => {
         if (navState.followTractor) {
             navState.followTractor = false;
@@ -504,20 +1082,7 @@ function initCabinMap() {
     navCoverageLayer = L.layerGroup().addTo(navMap);
     navLinesLayer = L.layerGroup().addTo(navMap);
 
-    const fieldPoly = L.polygon(coords, {
-        color: '#FACC15',
-        weight: 3,
-        fillOpacity: 0.04
-    }).addTo(navLinesLayer);
-    navFieldBounds = fieldPoly.getBounds();
-
-    navState.segments.forEach(seg => {
-        L.polyline([seg.ptA, seg.ptB], {
-            color: seg.isTramline ? '#F59E0B' : 'rgba(255,255,255,0.55)',
-            weight: seg.isTramline ? 3.5 : 1.8,
-            dashArray: seg.isTramline ? '10, 5' : '5, 5'
-        }).addTo(navLinesLayer);
-    });
+    redraw2DLines();
 
     const startPt = navState.segments[0]?.ptA || coords[0];
     navTractorMarker = L.marker(startPt, {
@@ -530,10 +1095,34 @@ function initCabinMap() {
     }).addTo(navMap);
 
     navMap.setView(startPt, 19);
-    setTimeout(() => navMap?.invalidateSize(), 120);
 }
 
-function buildFieldAbSegments(field, widthM, angleDeg) {
+function redraw2DLines() {
+    if (!navLinesLayer || !navState.field) return;
+    navLinesLayer.clearLayers();
+
+    const coords = navState.field.polygonCoordinates.map(p => [
+        Number(Array.isArray(p) ? p[0] : p.lat),
+        Number(Array.isArray(p) ? p[1] : p.lng)
+    ]).filter(c => c[0] && c[1]);
+
+    const fieldPoly = L.polygon(coords, {
+        color: '#FACC15',
+        weight: 3,
+        fillOpacity: 0.04
+    }).addTo(navLinesLayer);
+    navFieldBounds = fieldPoly.getBounds();
+
+    navState.segments.forEach(seg => {
+        L.polyline([seg.ptA, seg.ptB], {
+            color: seg.isTramline ? '#F59E0B' : 'rgba(255,255,255,0.65)',
+            weight: seg.isTramline ? 3.5 : 1.8,
+            dashArray: seg.isTramline ? '10, 5' : '5, 5'
+        }).addTo(navLinesLayer);
+    });
+}
+
+function buildFieldAbSegments(field, widthM, angleDeg, shiftOffsetM = 0) {
     const coords = field.polygonCoordinates.map(p => [
         Number(Array.isArray(p) ? p[0] : p.lat),
         Number(Array.isArray(p) ? p[1] : p.lng)
@@ -543,8 +1132,15 @@ function buildFieldAbSegments(field, widthM, angleDeg) {
     const centerLng = coords.reduce((s, c) => s + c[1], 0) / coords.length;
     const cosLat = Math.cos((centerLat * Math.PI) / 180);
 
+    fieldOrigin = { lat: centerLat, lng: centerLng, cosLat };
+
     const toMeters = ([lat, lng]) => [(lng - centerLng) * 111320 * cosLat, (lat - centerLat) * 111320];
     const toLatLng = ([x, y]) => [centerLat + y / 111320, centerLng + x / (111320 * cosLat)];
+
+    fieldPolyLocalM = coords.map(c => {
+        const m = toMeters(c);
+        return { x: m[0], y: m[1] };
+    });
 
     const rad = ((90 - angleDeg) * Math.PI) / 180;
     const cosA = Math.cos(-rad);
@@ -563,9 +1159,10 @@ function buildFieldAbSegments(field, widthM, angleDeg) {
     const tramOffset = tramEvery > 0 ? Math.floor(tramEvery / 2) : 0;
     const margin = Math.min(2.5, widthM * 0.35);
     const segments = [];
+    abSegmentsLocalM = [];
     let pIdx = 0;
 
-    for (let v = minV + widthM * 0.5; v <= maxV - widthM * 0.5; v += widthM) {
+    for (let v = minV + widthM * 0.5 + shiftOffsetM; v <= maxV - widthM * 0.2; v += widthM) {
         const hits = [];
         for (let i = 0; i < rotatedPoly.length; i++) {
             const p1 = rotatedPoly[i];
@@ -579,13 +1176,25 @@ function buildFieldAbSegments(field, widthM, angleDeg) {
             const u1 = hits[k] + margin;
             const u2 = hits[k + 1] - margin;
             if (u2 > u1 + 2) {
-                const a = toLatLng(unrot([u1, v]));
-                const b = toLatLng(unrot([u2, v]));
+                const xyA = unrot([u1, v]);
+                const xyB = unrot([u2, v]);
+                const a = toLatLng(xyA);
+                const b = toLatLng(xyB);
                 const isTramline = tramEvery > 0 && ((pIdx - tramOffset) % tramEvery === 0);
+                const flip = pIdx % 2 === 1;
+
                 segments.push({
                     passNumber: pIdx + 1,
-                    ptA: pIdx % 2 === 0 ? a : b,
-                    ptB: pIdx % 2 === 0 ? b : a,
+                    ptA: flip ? b : a,
+                    ptB: flip ? a : b,
+                    isTramline
+                });
+                abSegmentsLocalM.push({
+                    passNumber: pIdx + 1,
+                    ax: flip ? xyB[0] : xyA[0],
+                    ay: flip ? xyB[1] : xyA[1],
+                    bx: flip ? xyA[0] : xyB[0],
+                    by: flip ? xyA[1] : xyB[1],
                     isTramline
                 });
                 pIdx++;
@@ -595,8 +1204,8 @@ function buildFieldAbSegments(field, widthM, angleDeg) {
     return segments;
 }
 
-function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null) {
-    if (!navMap || navState.segments.length === 0) return;
+function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHeadingDeg = null) {
+    if (navState.segments.length === 0) return;
 
     if (navState.mode === 'phone' && navState.kalmanLat !== null && forcedPassIdx === null) {
         const alpha = 0.45;
@@ -607,36 +1216,58 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null) {
     navState.kalmanLng = lng;
     navState.speedKmh = speedKmh;
 
-    navTractorMarker?.setLatLng([lat, lng]);
-    if (navState.followTractor) {
-        navMap.panTo([lat, lng], { animate: true, duration: 0.2 });
+    const xy = latLngToLocalXY(lat, lng);
+
+    if (gpsHeadingDeg !== null && Number.isFinite(gpsHeadingDeg) && speedKmh > 1.5) {
+        navState.targetHeadingDeg = gpsHeadingDeg;
+    } else if (navState.prevX !== null && navState.prevY !== null) {
+        const moveDx = xy.x - navState.prevX;
+        const moveDy = xy.y - navState.prevY;
+        if (Math.hypot(moveDx, moveDy) >= 0.15) {
+            let deg = (Math.atan2(moveDx, moveDy) * 180) / Math.PI;
+            if (deg < 0) deg += 360;
+            navState.targetHeadingDeg = deg;
+            navState.prevX = xy.x;
+            navState.prevY = xy.y;
+        }
+    } else {
+        navState.prevX = xy.x;
+        navState.prevY = xy.y;
     }
 
-    const cosLat = Math.cos((lat * Math.PI) / 180);
+    navState.tractorX = xy.x;
+    navState.tractorY = xy.y;
+
+    navTractorMarker?.setLatLng([lat, lng]);
+    if (navState.viewMode === '2d' && navState.followTractor && navMap) {
+        navMap.panTo([lat, lng], { animate: true, duration: 0.18 });
+    }
+
+    const cosLat = fieldOrigin.cosLat;
     let bestIdx = forcedPassIdx !== null ? forcedPassIdx : 0;
     let bestSignedCrossM = 0;
 
-    if (forcedPassIdx !== null && navState.segments[forcedPassIdx]) {
-        const seg = navState.segments[forcedPassIdx];
+    const calcSignedCross = (seg) => {
         const dx = (seg.ptB[1] - seg.ptA[1]) * 111320 * cosLat;
         const dy = (seg.ptB[0] - seg.ptA[0]) * 111320;
         const len = Math.max(0.1, Math.hypot(dx, dy));
         const px = (lng - seg.ptA[1]) * 111320 * cosLat;
         const py = (lat - seg.ptA[0]) * 111320;
-        bestSignedCrossM = (px * dy - py * dx) / len;
+        const segHeading = (Math.atan2(dx, dy) * 180) / Math.PI;
+        let angleDiff = Math.abs(((navState.targetHeadingDeg - segHeading + 540) % 360) - 180);
+        const dirSign = angleDiff > 90 ? -1 : 1;
+        return ((px * dy - py * dx) / len) * dirSign;
+    };
+
+    if (forcedPassIdx !== null && navState.segments[forcedPassIdx]) {
+        bestSignedCrossM = calcSignedCross(navState.segments[forcedPassIdx]);
     } else {
         let bestAbsDist = Infinity;
         navState.segments.forEach((seg, idx) => {
-            const dx = (seg.ptB[1] - seg.ptA[1]) * 111320 * cosLat;
-            const dy = (seg.ptB[0] - seg.ptA[0]) * 111320;
-            const len = Math.max(0.1, Math.hypot(dx, dy));
-            const px = (lng - seg.ptA[1]) * 111320 * cosLat;
-            const py = (lat - seg.ptA[0]) * 111320;
-            const signedCross = (px * dy - py * dx) / len;
-            const absCross = Math.abs(signedCross);
-            if (absCross < bestAbsDist) {
-                bestAbsDist = absCross;
-                bestSignedCrossM = signedCross;
+            const sc = calcSignedCross(seg);
+            if (Math.abs(sc) < bestAbsDist) {
+                bestAbsDist = Math.abs(sc);
+                bestSignedCrossM = sc;
                 bestIdx = idx;
             }
         });
@@ -646,6 +1277,7 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null) {
 
     if (bestIdx !== navState.currentPassIdx) {
         navState.lastPaintPt = null;
+        navState.lastPaintXY = null;
         navState.currentPassIdx = bestIdx;
         if (activeSeg) {
             playCabinTone(activeSeg.isTramline ? 'tramline' : 'pass');
@@ -655,18 +1287,17 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null) {
     navState.crossTrackM = bestSignedCrossM;
 
     if (navState.isPainting) {
-        if (navState.lastPaintPt) {
-            const stepM = Math.hypot(
-                (lat - navState.lastPaintPt[0]) * 111320,
-                (lng - navState.lastPaintPt[1]) * 111320 * cosLat
-            );
-            if (stepM >= 0.8 && stepM < 20) {
-                paintGroundSwathPolygon(navState.lastPaintPt, [lat, lng], navState.widthM, activeSeg?.isTramline);
+        if (navState.lastPaintPt && navState.lastPaintXY) {
+            const stepM = Math.hypot(xy.x - navState.lastPaintXY.x, xy.y - navState.lastPaintXY.y);
+            if (stepM >= 0.5 && stepM < 20) {
+                paintGroundSwath(navState.lastPaintPt, [lat, lng], navState.lastPaintXY, xy, navState.widthM, activeSeg?.isTramline);
                 navState.coveredAreaHa += (stepM * navState.widthM) / 10000;
                 navState.lastPaintPt = [lat, lng];
+                navState.lastPaintXY = { x: xy.x, y: xy.y };
             }
         } else {
             navState.lastPaintPt = [lat, lng];
+            navState.lastPaintXY = { x: xy.x, y: xy.y };
         }
     }
 
@@ -679,68 +1310,84 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null) {
     }
 
     updateLightbarHud(bestSignedCrossM);
+
     const totalHa = Math.max(0.1, Number(navState.field.areaHa || 1));
     const clampedHa = Math.min(totalHa, navState.coveredAreaHa);
     const pct = Math.min(100, Math.round((clampedHa / totalHa) * 100));
 
     const passEl = document.getElementById('nav-hud-pass');
-    if (passEl) passEl.textContent = `VAGA #${activeSeg?.passNumber || 1} / ${navState.segments.length}`;
+    if (passEl) passEl.textContent = `#${activeSeg?.passNumber || 1} / ${navState.segments.length}`;
+    const passMini = document.getElementById('nav-hud-pass-mini');
+    if (passMini) passMini.textContent = `VAGA #${activeSeg?.passNumber || 1}`;
     const spdEl = document.getElementById('nav-hud-speed');
     if (spdEl) spdEl.innerHTML = `${speedKmh.toFixed(1)} <span class="text-xs font-sans text-slate-400">km/h</span>`;
     const areaEl = document.getElementById('nav-hud-area');
-    if (areaEl) areaEl.textContent = `${clampedHa.toFixed(2)} / ${totalHa.toFixed(2)} ha (${pct}%)`;
+    if (areaEl) areaEl.textContent = `${clampedHa.toFixed(2)} ha (${pct}%)`;
+
+    const compassEl = document.getElementById('nav-heading-compass');
+    if (compassEl) {
+        const dirs = ['Š', 'ŠR', 'R', 'PR', 'P', 'PV', 'V', 'ŠV'];
+        const dIdx = Math.round(((navState.headingDeg % 360) / 45)) % 8;
+        compassEl.textContent = `🧭 ${Math.round(navState.headingDeg)}° ${dirs[dIdx]}`;
+    }
 }
 
-function paintGroundSwathPolygon(pt1, pt2, widthM, isTramline) {
-    if (!navCoverageLayer) return;
-    const cosLat = Math.cos((pt1[0] * Math.PI) / 180);
-    const dx = (pt2[1] - pt1[1]) * 111320 * cosLat;
-    const dy = (pt2[0] - pt1[0]) * 111320;
+function paintGroundSwath(pt1, pt2, xy1, xy2, widthM, isTramline) {
+    const dx = xy2.x - xy1.x;
+    const dy = xy2.y - xy1.y;
     const len = Math.hypot(dx, dy);
-    if (len < 0.1) return;
+    if (len < 0.08) return;
 
-    const halfW = widthM * 0.48;
+    const halfW = widthM * 0.49;
     const nx = (-dy / len) * halfW;
     const ny = (dx / len) * halfW;
 
-    const dLat = ny / 111320;
-    const dLng = nx / (111320 * cosLat);
+    const p1 = { x: xy1.x + nx, y: xy1.y + ny };
+    const p2 = { x: xy1.x - nx, y: xy1.y - ny };
+    const p3 = { x: xy2.x - nx, y: xy2.y - ny };
+    const p4 = { x: xy2.x + nx, y: xy2.y + ny };
+    paintedSwathsLocalM.push({ p1, p2, p3, p4, isTramline: !!isTramline });
+    if (paintedSwathsLocalM.length > 4500) paintedSwathsLocalM.shift();
 
-    const polyCoords = [
-        [pt1[0] + dLat, pt1[1] + dLng],
-        [pt1[0] - dLat, pt1[1] - dLng],
-        [pt2[0] - dLat, pt2[1] - dLng],
-        [pt2[0] + dLat, pt2[1] + dLng]
-    ];
-
-    L.polygon(polyCoords, {
-        stroke: false,
-        fillColor: isTramline ? '#F59E0B' : '#22C55E',
-        fillOpacity: 0.45,
-        interactive: false
-    }).addTo(navCoverageLayer);
+    if (navCoverageLayer) {
+        const polyCoords = [
+            localXYToLatLng(p1.x, p1.y),
+            localXYToLatLng(p2.x, p2.y),
+            localXYToLatLng(p3.x, p3.y),
+            localXYToLatLng(p4.x, p4.y)
+        ];
+        L.polygon(polyCoords, {
+            stroke: false,
+            fillColor: isTramline ? '#F59E0B' : '#38BDF8',
+            fillOpacity: 0.48,
+            interactive: false
+        }).addTo(navCoverageLayer);
+    }
 }
 
 function updateLightbarHud(crossTrackM) {
     const isRtk = navState.mode === 'rtk';
-    const stepM = isRtk ? 0.02 : 0.20;
-    const stepsOff = Math.max(-5, Math.min(5, Math.round(crossTrackM / stepM)));
+    const stepM = isRtk ? 0.02 : 0.15;
+    // crossTrackM > 0 reiškia: traktorius per dešinėje -> reikia sukti ◀ KAIRĖN
+    // Todėl „Chase the light“ (vykis švieselę) kryptis: steerSteps < 0 (KAIRĖ), steerSteps > 0 (DEŠINĖ)
+    const steerSteps = Math.max(-7, Math.min(7, Math.round(-crossTrackM / stepM)));
 
-    if (Math.abs(stepsOff) >= 3 && Date.now() - navState.lastOffTrackBeepMs > 2800) {
+    if (Math.abs(steerSteps) >= 4 && Date.now() - navState.lastOffTrackBeepMs > 2800) {
         navState.lastOffTrackBeepMs = Date.now();
         playCabinTone('offtrack');
     }
 
-    for (let i = -5; i <= 5; i++) {
+    for (let i = -7; i <= 7; i++) {
         const el = document.getElementById(`nav-led-${i}`);
         if (!el) continue;
-        el.className = 'cnav-led';
-        if (i === 0 && Math.abs(stepsOff) <= 1) {
-            el.classList.add('is-center-on');
-        } else if (stepsOff < 0 && i < 0 && i >= stepsOff) {
-            el.classList.add(Math.abs(i) >= 4 ? 'is-danger-on' : 'is-warn-on');
-        } else if (stepsOff > 0 && i > 0 && i <= stepsOff) {
-            el.classList.add(Math.abs(i) >= 4 ? 'is-danger-on' : 'is-warn-on');
+        const dirCls = i < 0 ? 'jd-arrow-left' : (i > 0 ? 'jd-arrow-right' : 'jd-tick-center');
+        el.className = `jd-tick ${dirCls}`;
+        if (i === 0 && Math.abs(steerSteps) <= 1) {
+            el.classList.add('on-green');
+        } else if (steerSteps < 0 && i < 0 && i >= steerSteps) {
+            el.classList.add(Math.abs(i) >= 5 ? 'on-red' : 'on-yellow');
+        } else if (steerSteps > 0 && i > 0 && i <= steerSteps) {
+            el.classList.add(Math.abs(i) >= 5 ? 'on-red' : 'on-yellow');
         }
     }
 
@@ -748,37 +1395,44 @@ function updateLightbarHud(crossTrackM) {
     const leftEl = document.getElementById('nav-steer-left');
     const rightEl = document.getElementById('nav-steer-right');
 
-    const absValStr = isRtk
-        ? `${Math.round(Math.abs(crossTrackM) * 100)} cm`
-        : `${Math.abs(crossTrackM).toFixed(2)} m`;
+    const absCm = Math.round(Math.abs(crossTrackM) * 100);
+    const valStr = absCm < 100 ? `${absCm} cm` : `${Math.abs(crossTrackM).toFixed(2)} m`;
 
-    if (Math.abs(stepsOff) <= 1) {
-        if (txtEl) txtEl.innerHTML = `<span style="color:#4ADE80;">🎯 TIKSLIAI VAGOJE (${absValStr})</span>`;
-        if (leftEl) leftEl.style.color = "#475569";
-        if (rightEl) rightEl.style.color = "#475569";
-    } else if (crossTrackM > 0) {
-        if (txtEl) txtEl.innerHTML = `<span style="color:#FBBF24;">◀◀ SUKITE KAIRĖN ${absValStr}</span>`;
-        if (leftEl) leftEl.style.color = "#FBBF24";
-        if (rightEl) rightEl.style.color = "#475569";
-    } else {
-        if (txtEl) txtEl.innerHTML = `<span style="color:#FBBF24;">SUKITE DEŠINĖN ${absValStr} ▶▶</span>`;
-        if (leftEl) leftEl.style.color = "#475569";
-        if (rightEl) rightEl.style.color = "#FBBF24";
+    if (txtEl) {
+        txtEl.className = 'jd-center-readout';
+        if (Math.abs(steerSteps) <= 1) {
+            txtEl.textContent = `🎯 ${valStr}`;
+            if (leftEl) leftEl.style.color = "#475569";
+            if (rightEl) rightEl.style.color = "#475569";
+        } else if (steerSteps < 0) {
+            txtEl.classList.add(Math.abs(steerSteps) >= 5 ? 'is-danger' : 'is-warn');
+            txtEl.textContent = `◀ ${valStr}`;
+            if (leftEl) leftEl.style.color = "#FBBF24";
+            if (rightEl) rightEl.style.color = "#475569";
+        } else {
+            txtEl.classList.add(Math.abs(steerSteps) >= 5 ? 'is-danger' : 'is-warn');
+            txtEl.textContent = `${valStr} ▶`;
+            if (leftEl) leftEl.style.color = "#475569";
+            if (rightEl) rightEl.style.color = "#FBBF24";
+        }
     }
 }
-
 function startDemoDrive() {
-    stopNavigatorLoops();
+    stopGpsAndDemoOnly();
     navState.isDemoRunning = true;
     navState.lastPaintPt = null;
+    navState.lastPaintXY = null;
+    navState.prevX = null;
+    navState.prevY = null;
     navState.currentPassIdx = -1;
+    paintedSwathsLocalM = [];
     navCoverageLayer?.clearLayers();
     navState.coveredAreaHa = 0;
 
     const btnLbl = document.getElementById('lbl-nav-gps-btn');
     const badge = document.getElementById('nav-hud-gps-badge');
     if (btnLbl) btnLbl.textContent = "Įjungti Tikrą GPS";
-    if (badge) badge.textContent = "▶️ Demo važiavimas";
+    if (badge) badge.textContent = "▶️ Demo važiavimas (3D)";
 
     let passIdx = 0;
     let progress = 0;
@@ -787,27 +1441,31 @@ function startDemoDrive() {
         const seg = navState.segments[passIdx];
         if (!seg) return;
 
-        progress += 0.025;
+        progress += 0.012;
         if (progress > 1) {
             progress = 0;
             passIdx = (passIdx + 1) % navState.segments.length;
             if (passIdx === 0) {
+                paintedSwathsLocalM = [];
                 navCoverageLayer?.clearLayers();
                 navState.coveredAreaHa = 0;
             }
             navState.lastPaintPt = null;
+            navState.lastPaintXY = null;
+            navState.prevX = null;
+            navState.prevY = null;
             return;
         }
 
         const lat = seg.ptA[0] + (seg.ptB[0] - seg.ptA[0]) * progress;
         const lng = seg.ptA[1] + (seg.ptB[1] - seg.ptA[1]) * progress;
-        const wobbleDeg = Math.sin(progress * Math.PI * 3) * (navState.mode === 'rtk' ? 0.0000007 : 0.000006);
+        const wobbleDeg = Math.sin(progress * Math.PI * 4) * (navState.mode === 'rtk' ? 0.0000004 : 0.000004);
         processTractorPosition(lat + wobbleDeg, lng, 9.6, passIdx);
-    }, 120);
+    }, 60);
 }
 
 function startRealPhoneGps() {
-    stopNavigatorLoops();
+    stopGpsAndDemoOnly();
     if (!navigator.geolocation) {
         showBottomToast("Jūsų įrenginys nepalaiko GPS!", "error");
         return;
@@ -815,32 +1473,46 @@ function startRealPhoneGps() {
 
     navState.isDemoRunning = false;
     navState.lastPaintPt = null;
+    navState.lastPaintXY = null;
+    navState.prevX = null;
+    navState.prevY = null;
     navState.currentPassIdx = -1;
+    paintedSwathsLocalM = [];
     navCoverageLayer?.clearLayers();
     navState.coveredAreaHa = 0;
 
     const btnLbl = document.getElementById('lbl-nav-gps-btn');
     const badge = document.getElementById('nav-hud-gps-badge');
     if (btnLbl) btnLbl.textContent = "▶️ Demo Režimas";
-    if (badge) badge.textContent = "📡 Jungiamas GPS...";
+    if (badge) badge.textContent = "📡 Jungiamas RTK / GPS...";
 
     navWatchId = navigator.geolocation.watchPosition(
         (pos) => {
             const acc = Number(pos.coords.accuracy || 2.0);
             const spdKmh = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
+            const heading = pos.coords.heading;
 
-            if (acc <= 0.08 && navState.mode !== 'rtk') {
+            navState.gpsAccuracyM = acc;
+
+            if (acc <= 0.15 && navState.mode !== 'rtk') {
                 navState.mode = 'rtk';
                 updateModeButtonsUi();
             }
 
             if (badge) {
-                badge.textContent = acc <= 0.08
-                    ? `🟢 RTK FIX (±${Math.round(acc * 100)} cm)`
-                    : `📡 Gyvas GPS (±${acc.toFixed(1)} m)`;
+                if (acc <= 0.05) {
+                    badge.textContent = `🟢 RTK FIX • ±${Math.max(1, Math.round(acc * 100))} cm (10 Hz)`;
+                    badge.style.color = '#4ADE80';
+                } else if (acc <= 0.5) {
+                    badge.textContent = `🟡 RTK FLOAT • ±${Math.round(acc * 100)} cm`;
+                    badge.style.color = '#FBBF24';
+                } else {
+                    badge.textContent = `📡 Gyvas GPS • ±${acc.toFixed(1)} m`;
+                    badge.style.color = '#38BDF8';
+                }
             }
 
-            processTractorPosition(pos.coords.latitude, pos.coords.longitude, spdKmh, null);
+            processTractorPosition(pos.coords.latitude, pos.coords.longitude, spdKmh, null, heading);
         },
         () => {
             showBottomToast("Nepavyko gauti GPS signalo. Patikrinkite leidimus.", "warning");
@@ -849,7 +1521,7 @@ function startRealPhoneGps() {
     );
 }
 
-function stopNavigatorLoops() {
+function stopGpsAndDemoOnly() {
     if (navDemoTimer) {
         clearInterval(navDemoTimer);
         navDemoTimer = null;
@@ -857,5 +1529,13 @@ function stopNavigatorLoops() {
     if (navWatchId !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(navWatchId);
         navWatchId = null;
+    }
+}
+
+function stopAllLoopsIncludingRender() {
+    stopGpsAndDemoOnly();
+    if (animFrameId) {
+        cancelAnimationFrame(animFrameId);
+        animFrameId = null;
     }
 }
