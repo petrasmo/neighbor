@@ -30,6 +30,8 @@ let currentPreviewMetrics = {
     fuelCostEur: 0,
     totalCostEur: 0,
     angleDeg: 90,
+    headlandRings: 1,
+    shiftM: 0,
     waypointsLatLng: []
 };
 
@@ -109,7 +111,7 @@ export function renderTractorWorkOrdersSection() {
                         <span>📤</span> Suplanuoti Lauko Darbą ir Vagas
                     </h3>
                     <p class="text-xs text-slate-400 mt-0.5">
-                        Nustatykite padargo plotį, sėjos ar kitas normas, patikrinkite vagas žemėlapyje, išsaugokite planą arba siųskite į kabiną.
+                        Nustatykite padargo plotį, galulaukę, sėjos ar kitas normas, patikrinkite vagas žemėlapyje, išsaugokite planą arba siųskite į kabiną.
                     </p>
                 </div>
 
@@ -257,7 +259,7 @@ export function renderTractorWorkOrdersSection() {
                         </div>
                     </div>
 
-                    <!-- 4. PADARGO PLOTIS IR AUTOTRAC AB KRYPTIES KAMPAS -->
+                    <!-- 4. PADARGO PLOTIS, GALULAUKĖ IR AUTOTRAC AB KRYPTIES KAMPAS -->
                     <div class="p-3.5 bg-tractorBg border border-tractorBorder rounded-xl space-y-3">
                         <div class="flex items-center justify-between">
                             <span class="font-extrabold uppercase text-[11px] text-green-400">📐 AutoTrac™ Vagų (AB Linijos) Nustatymas</span>
@@ -292,6 +294,36 @@ export function renderTractorWorkOrdersSection() {
                                 <span>90° (R–V)</span>
                                 <span>135°</span>
                                 <span>179°</span>
+                            </div>
+                        </div>
+
+                        <!-- GALULAUKĖ IR RANKINIS VAGŲ PASTŪMIMAS (JOHN DEERE STILIUS) -->
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-tractorBorder/50">
+                            <div class="space-y-1">
+                                <label class="text-[11px] font-bold text-slate-300 block">🔄 Galulaukė (ratai aplink lauką)</label>
+                                <select id="order-headland-select" class="w-full h-9 bg-tractorSurface border border-tractorBorder rounded-lg px-2.5 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                                    <option value="0">0 ratų (tik saugi W/2 įtrauka)</option>
+                                    <option value="1" selected>1 ratas aplink lauką (John Deere std.)</option>
+                                    <option value="2">2 ratai aplink lauką (plati galulaukė)</option>
+                                </select>
+                                <label class="flex items-center gap-1.5 text-[11px] font-bold text-sky-400 cursor-pointer pt-1 select-none">
+                                    <input id="order-show-headland-swath" type="checkbox" checked class="w-3.5 h-3.5 accent-sky-400 cursor-pointer">
+                                    <span>☑️ Rodyti galulaukės padengimą</span>
+                                </label>
+                            </div>
+                            <div class="space-y-1">
+                                <div class="flex justify-between text-[11px] font-bold">
+                                    <span class="text-slate-300">↔️ Pastumti vagas:</span>
+                                    <strong id="lbl-ab-shift-val" class="font-mono text-sky-400">0.0 m</strong>
+                                </div>
+                                <div class="grid grid-cols-5 gap-1">
+                                    <button type="button" data-shift="-0.5" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] cursor-pointer" style="color: var(--text-main);">-0.5</button>
+                                    <button type="button" data-shift="-0.1" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] cursor-pointer" style="color: var(--text-main);">-0.1</button>
+                                    <button type="button" data-shift="reset" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] text-amber-400 cursor-pointer">0</button>
+                                    <button type="button" data-shift="0.1" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] cursor-pointer" style="color: var(--text-main);">+0.1</button>
+                                    <button type="button" data-shift="0.5" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] cursor-pointer" style="color: var(--text-main);">+0.5</button>
+                                </div>
+                                <input id="order-ab-shift-input" type="hidden" value="0">
                             </div>
                         </div>
                     </div>
@@ -332,7 +364,7 @@ export function renderTractorWorkOrdersSection() {
                         <div>
                             <span class="text-[10px] font-black uppercase tracking-widest text-green-500 block">AutoTrac™ Guidance & Logistikos Patikra</span>
                             <h3 class="font-oswald text-lg font-bold uppercase tracking-wide" style="color: var(--text-main);">
-                                🗺️ Vagų, Technologinių Vėžių ir Maršruto Patikra
+                                🗺️ Vagų, Galulaukės ir Maršruto Patikra
                             </h3>
                         </div>
                         <span id="preview-field-badge" class="px-2.5 py-1 rounded-lg bg-tractorBg border border-tractorBorder text-xs font-mono font-bold text-green-500">
@@ -340,7 +372,7 @@ export function renderTractorWorkOrdersSection() {
                         </span>
                     </div>
 
-                    <!-- MINI ŽEMĖLAPIS SU VAGOMIS IR TECHNOLOGINĖMIS VĖŽĖMIS -->
+                    <!-- MINI ŽEMĖLAPIS SU GALULAUKE, VAGOMIS IR TECHNOLOGINĖMIS VĖŽĖMIS -->
                     <div id="order-ab-preview-map" style="width: 100%; height: 310px; min-height: 310px; border-radius: 14px; overflow: hidden; border: 1.5px solid var(--border-color); background: #0f1712; position: relative; z-index: 10;"></div>
                     <button type="button" id="btn-open-cabin-nav-main" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-95 font-black rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
                         <span>📱</span> <span>Atidaryti Kabinos GPS Navigatorių (Pilnas Ekranas • Vagų Švieslentė & RTK)</span>
@@ -372,11 +404,11 @@ export function renderTractorWorkOrdersSection() {
                     <!-- 🌱 SĖJOS LOGISTIKOS SUVESTINĖ (RODOMA TIK PASIRINKUS „🌱 Sėja“) -->
                     <div id="seed-order-logistics-summary" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs pt-2 border-t border-tractorBorder/70">
                         <div class="bg-green-500/10 border border-green-500/40 rounded-xl p-2.5 space-y-0.5">
-                         <span class="text-[10px] text-green-400 uppercase font-extrabold block">🛍️ Reikės Didmaišių (po 500 kg)</span>
-                         <strong id="seed-sum-total-weight" class="font-mono font-black text-xs sm:text-sm block" style="color: var(--text-main);">0.00 t</strong>
-                         <span id="seed-sum-bigbags" class="text-[11px] text-green-400 font-bold block">0 didmaišių</span>
-                         <span id="seed-sum-fert-bags-line" class="hidden text-[11px] text-amber-400 font-bold block">+ Trąšos: 0 t (0 didm.)</span>
-                     </div>
+                            <span class="text-[10px] text-green-400 uppercase font-extrabold block">🛍️ Reikės Didmaišių (po 500 kg)</span>
+                            <strong id="seed-sum-total-weight" class="font-mono font-black text-xs sm:text-sm block" style="color: var(--text-main);">0.00 t</strong>
+                            <span id="seed-sum-bigbags" class="text-[11px] text-green-400 font-bold block">0 didmaišių</span>
+                            <span id="seed-sum-fert-bags-line" class="hidden text-[11px] text-amber-400 font-bold block">+ Trąšos: 0 t (0 didm.)</span>
+                        </div>
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
                             <span class="text-[10px] text-slate-400 uppercase font-bold block">🚜 Sėkladėžės Pildymai</span>
                             <strong id="seed-sum-hoppers" class="font-mono font-bold text-sm" style="color: var(--text-main);">0 kartai</strong>
@@ -436,6 +468,10 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
     const angleSlider = document.getElementById('order-ab-angle-slider');
     const angleLbl = document.getElementById('lbl-ab-angle-val');
     const autoAngleBtn = document.getElementById('btn-auto-optimal-angle');
+    const headlandSel = document.getElementById('order-headland-select');
+    const showHeadlandChk = document.getElementById('order-show-headland-swath');
+    const shiftInp = document.getElementById('order-ab-shift-input');
+    const shiftLbl = document.getElementById('lbl-ab-shift-val');
 
     // Sėjos laukai
     const seedCropSel = document.getElementById('seed-order-crop-select');
@@ -452,7 +488,6 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
     const seedFertRateInp = document.getElementById('seed-order-fert-rate');
     const seedFertPriceInp = document.getElementById('seed-order-fert-price');
 
-    // 1. Užkrauname gyvas rinkos kainas ir pasėlių klasifikatorių iš Firestore!
     const loadLiveMarketAndClassifier = async () => {
         try {
             await loadCropsClassifier();
@@ -465,7 +500,6 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
             }
         } catch (e) {}
 
-        // Gyva ORLEN žymėto dyzelino kaina
         try {
             const dDoc = await db.collection("diesel_prices").doc("market_benchmark").get();
             if (dDoc.exists && dDoc.data().officialBasePriceNoVat) {
@@ -473,7 +507,6 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
             }
         } catch (e) {}
 
-        // Gyva trąšų indikacinė kaina iš Trąšų Barometro
         try {
             const fDoc = await db.collection("fertilizer_market").doc("barometer_data").get();
             if (fDoc.exists && fDoc.data().indicators?.estimatedSalietra) {
@@ -493,7 +526,6 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const rateKgHa = parseFloat(crop.seedRateKgHa) || 220;
         const priceTon = parseFloat(crop.seedPriceTon) || 420;
 
-        // Dinamiškai išskaičiuojame daigų tankį (mln./ha) iš klasifikatoriaus kg/ha pagal seedCalculator formulę!
         const realGerm = (germ * pur) / 100;
         const densityMln = mtg > 0 ? +((rateKgHa * realGerm) / (mtg * 100)).toFixed(2) : 4.5;
 
@@ -527,12 +559,12 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const widthM = Math.max(1.5, parseFloat(widthInp?.value) || 4.0);
         const angleDeg = parseInt(angleSlider?.value || '90', 10);
         const category = catSel?.value || 'Žemės dirbimas';
+        const headlandRings = parseInt(headlandSel?.value || '1', 10);
+        const shiftM = parseFloat(shiftInp?.value || '0') || 0;
 
-        // 1. Paskaičiuojame AB linijas, technologines vėžes ir kuro sąnaudas
         const tramWidthM = category === 'Sėja' ? (parseFloat(seedTramWidthInp?.value) || 0) : 0;
-        drawAbPreviewForField(f, widthM, angleDeg, category, tramWidthM);
+        drawAbPreviewForField(f, widthM, angleDeg, category, tramWidthM, headlandRings, shiftM);
 
-        // 2. Jei tai Sėja – paskaičiuojame tikslią MTG normą, didmaišius, bunkerius ir bendrą biudžetą
         if (category === 'Sėja' && f) {
             const areaHa = Math.max(0.1, parseFloat(f.areaHa) || 1.0);
             const densityMln = parseFloat(seedDensityInp?.value) || 0;
@@ -746,7 +778,20 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         showBottomToast("⚡ Nustatytas optimalus važiavimo kampas pagal ilgiausią lauko kraštinę!");
     });
 
-    // DARBO UŽDUOTIES FORMA (IŠSAUGOTI PLANĄ / SIŲSTI Į KABINĄ DABAR)
+    headlandSel?.addEventListener('change', recalculateAllPreview);
+    showHeadlandChk?.addEventListener('change', recalculateAllPreview);
+
+    document.querySelectorAll('.btn-ab-shift').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const act = btn.getAttribute('data-shift');
+            let cur = parseFloat(shiftInp?.value || '0') || 0;
+            cur = act === 'reset' ? 0 : +(cur + parseFloat(act)).toFixed(2);
+            if (shiftInp) shiftInp.value = cur;
+            if (shiftLbl) shiftLbl.textContent = `${cur > 0 ? '+' : ''}${cur.toFixed(1)} m`;
+            recalculateAllPreview();
+        });
+    });
+
     document.getElementById('form-create-tractor-order')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (!currentUser) return;
@@ -760,6 +805,8 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const widthM = parseFloat(widthInp?.value) || 4.0;
         const costEur = parseFloat(costInp?.value) || currentPreviewMetrics.totalCostEur || 0;
         const angleDeg = parseInt(angleSlider?.value || '90', 10);
+        const headlandRings = parseInt(headlandSel?.value || '1', 10);
+        const shiftM = parseFloat(shiftInp?.value || '0') || 0;
         const userNotes = document.getElementById('order-notes-input')?.value.trim() || '';
 
         let targetField = getActiveTargetField();
@@ -896,13 +943,15 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
             cost: costEur,
             date: workDate,
             angleDeg: angleDeg,
+            headlandRings: headlandRings,
+            shiftM: shiftM,
             implementWidthM: widthM,
             passesCount: currentPreviewMetrics.passesCount,
             distanceKm: currentPreviewMetrics.distanceKm,
             fuelLiters: currentPreviewMetrics.fuelLiters,
             fileName: fileName,
             ...extraSeedingData,
-            notes: `Technika: ${tractorName} • AB kryptis: ${angleDeg}° (${currentPreviewMetrics.passesCount} vagos, ~${currentPreviewMetrics.fuelLiters} L kuro). ${seedingNotePart}${userNotes}`.trim(),
+            notes: `Technika: ${tractorName} • AB kryptis: ${angleDeg}°${headlandRings > 0 ? ` • Galulaukė: ${headlandRings} r.` : ''}${shiftM !== 0 ? ` • Poslinkis: ${shiftM > 0 ? '+' : ''}${shiftM} m` : ''} (${currentPreviewMetrics.passesCount} vagos, ~${currentPreviewMetrics.fuelLiters} L kuro). ${seedingNotePart}${userNotes}`.trim(),
             status: isSendNow ? 'in_progress' : 'planned',
             loggedToJournal: false,
             createdAt: new Date().toISOString()
@@ -920,6 +969,8 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
                     tractorName: tractorName,
                     taskTitle: `${journalType}: ${productName}`,
                     angleDeg: angleDeg,
+                    headlandRings: headlandRings,
+                    shiftM: shiftM,
                     implementWidthM: widthM,
                     updatedAt: new Date().toISOString()
                 };
@@ -936,23 +987,26 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
             showBottomToast("Klaida saugant užduotį: " + err.message, "error");
         }
     });
+
     document.getElementById('btn-open-cabin-nav-main')?.addEventListener('click', () => {
         const f = getActiveTargetField();
         openTractorCabinNavigator({
             field: f,
             widthM: parseFloat(widthInp?.value) || 4.0,
             angleDeg: parseInt(angleSlider?.value || '90', 10),
+            headlandRings: parseInt(headlandSel?.value || '1', 10),
+            shiftM: parseFloat(shiftInp?.value || '0') || 0,
             tramlineEveryN: currentPreviewMetrics.tramlineEveryN || 0,
             category: catSel?.value || 'Lauko darbas',
             title: `${catSel?.value || 'Darbas'} • ${f?.name || 'Laukas'}`
         });
     });
 
-    listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel);
+    listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl);
 }
 
 // ============================================================================
-// 📐 MATEMATINIS AUTOTRAC™ AB LINIJŲ IR TECHNOLOGINIŲ VĖŽIŲ SKAIČIAVIMAS
+// 📐 MATEMATINIS AUTOTRAC™ GALULAUKIŲ, AB LINIJŲ IR VĖŽIŲ SKAIČIAVIMAS
 // ============================================================================
 function calculateLongestEdgeAngleDeg(coords) {
     const pts = coords.map(p => [
@@ -984,7 +1038,97 @@ function calculateLongestEdgeAngleDeg(coords) {
     return bestAngle;
 }
 
-function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM = 0) {
+function buildInsetPolygonMeters(poly, insetM) {
+    if (!poly || poly.length < 3 || insetM <= 0) return poly;
+
+    let area2 = 0;
+    for (let i = 0; i < poly.length; i++) {
+        const p1 = poly[i];
+        const p2 = poly[(i + 1) % poly.length];
+        area2 += p1[0] * p2[1] - p2[0] * p1[1];
+    }
+    const sign = area2 >= 0 ? 1 : -1;
+
+    const n = poly.length;
+    const offsetLines = [];
+    for (let i = 0; i < n; i++) {
+        const p1 = poly[i];
+        const p2 = poly[(i + 1) % n];
+        const dx = p2[0] - p1[0];
+        const dy = p2[1] - p1[1];
+        const len = Math.hypot(dx, dy);
+        if (len < 0.01) continue;
+        const nx = (-dy / len) * sign;
+        const ny = (dx / len) * sign;
+        offsetLines.push({
+            p1: [p1[0] + nx * insetM, p1[1] + ny * insetM],
+            p2: [p2[0] + nx * insetM, p2[1] + ny * insetM]
+        });
+    }
+    if (offsetLines.length < 3) return [];
+
+    const result = [];
+    const m = offsetLines.length;
+    for (let i = 0; i < m; i++) {
+        const l1 = offsetLines[(i - 1 + m) % m];
+        const l2 = offsetLines[i];
+        const a1 = l1.p2[1] - l1.p1[1];
+        const b1 = l1.p1[0] - l1.p2[0];
+        const c1 = a1 * l1.p1[0] + b1 * l1.p1[1];
+
+        const a2 = l2.p2[1] - l2.p1[1];
+        const b2 = l2.p1[0] - l2.p2[0];
+        const c2 = a2 * l2.p1[0] + b2 * l2.p1[1];
+
+        const det = a1 * b2 - a2 * b1;
+        if (Math.abs(det) < 1e-6) {
+            result.push(l2.p1);
+        } else {
+            const ix = (b2 * c1 - b1 * c2) / det;
+            const iy = (a1 * c2 - a2 * c1) / det;
+            const distFromCorner = Math.hypot(ix - l2.p1[0], iy - l2.p1[1]);
+            if (distFromCorner > insetM * 2.5) {
+                result.push(l1.p2);
+                result.push(l2.p1);
+            } else {
+                result.push([ix, iy]);
+            }
+        }
+    }
+    return result;
+}
+
+function getLineIntervalsInPoly(rotatedPoly, v) {
+    const xs = [];
+    for (let i = 0; i < rotatedPoly.length; i++) {
+        const p1 = rotatedPoly[i];
+        const p2 = rotatedPoly[(i + 1) % rotatedPoly.length];
+        if ((p1[1] <= v && p2[1] > v) || (p2[1] <= v && p1[1] > v)) {
+            const frac = (v - p1[1]) / (p2[1] - p1[1]);
+            xs.push(p1[0] + frac * (p2[0] - p1[0]));
+        }
+    }
+    xs.sort((a, b) => a - b);
+    const intervals = [];
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+        if (xs[k + 1] > xs[k]) intervals.push([xs[k], xs[k + 1]]);
+    }
+    return intervals;
+}
+
+function intersectIntervals(aList, bList) {
+    const res = [];
+    for (const [a1, a2] of aList) {
+        for (const [b1, b2] of bList) {
+            const s = Math.max(a1, b1);
+            const e = Math.min(a2, b2);
+            if (e > s) res.push([s, e]);
+        }
+    }
+    return res;
+}
+
+function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM = 0, headlandRings = 1, shiftM = 0) {
     const mapEl = document.getElementById('order-ab-preview-map');
     const badgeEl = document.getElementById('preview-field-badge');
     if (!mapEl || !window.L) return;
@@ -1023,7 +1167,7 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
         color: '#FACC15',
         weight: 3,
         fillColor: '#16A34A',
-        fillOpacity: 0.14
+        fillOpacity: 0.10
     }).addTo(previewPolygonLayer);
 
     previewMap.invalidateSize();
@@ -1043,6 +1187,51 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
     ];
 
     const polyMeters = coords.map(toMeters);
+    const showHeadlandSwath = !!document.getElementById('order-show-headland-swath')?.checked;
+
+    // 1. GALULAUKĖS (HEADLAND) ŽIEDAI – centras atitrauktas per W/2, 1.5*W... į vidų
+    let headlandMetersTotal = 0;
+    for (let r = 0; r < headlandRings; r++) {
+        const ringPoly = buildInsetPolygonMeters(polyMeters, (r + 0.5) * widthM);
+        if (ringPoly.length >= 3) {
+            for (let i = 0; i < ringPoly.length; i++) {
+                const a = ringPoly[i];
+                const b = ringPoly[(i + 1) % ringPoly.length];
+                const segL = Math.hypot(b[0] - a[0], b[1] - a[1]);
+                headlandMetersTotal += segL;
+
+                if (showHeadlandSwath && segL > 0.2) {
+                    const nx = (-(b[1] - a[1]) / segL) * (widthM * 0.48);
+                    const ny = ((b[0] - a[0]) / segL) * (widthM * 0.48);
+                    L.polygon([
+                        toLatLng([a[0] + nx, a[1] + ny]),
+                        toLatLng([b[0] + nx, b[1] + ny]),
+                        toLatLng([b[0] - nx, b[1] - ny]),
+                        toLatLng([a[0] - nx, a[1] - ny])
+                    ], {
+                        stroke: false,
+                        fillColor: '#38BDF8',
+                        fillOpacity: 0.20,
+                        interactive: false
+                    }).addTo(previewAbLinesLayer);
+                }
+            }
+            const ringLatLng = [...ringPoly.map(toLatLng), toLatLng(ringPoly[0])];
+            L.polyline(ringLatLng, {
+                color: '#38BDF8',
+                weight: 2.2,
+                opacity: 0.9,
+                dashArray: '6, 4'
+            }).addTo(previewAbLinesLayer);
+        }
+    }
+
+    // Vidinė darbo zona iki paskutinės galulaukės centro – kad neliktų neapsėtų kampų!
+    const innerWorkPolyMeters = headlandRings > 0
+        ? buildInsetPolygonMeters(polyMeters, (headlandRings - 0.5) * widthM)
+        : polyMeters;
+
+    const workPoly = innerWorkPolyMeters.length >= 3 ? innerWorkPolyMeters : polyMeters;
 
     const rad = ((90 - angleDeg) * Math.PI) / 180;
     const cosA = Math.cos(-rad);
@@ -1051,57 +1240,63 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
     const rotatePt = ([x, y]) => [x * cosA - y * sinA, x * sinA + y * cosA];
     const unrotatePt = ([u, v]) => [u * cosA + v * sinA, -u * sinA + v * cosA];
 
-    const rotatedPoly = polyMeters.map(rotatePt);
+    const rotatedWorkPoly = workPoly.map(rotatePt);
+    const outerSafePoly = buildInsetPolygonMeters(polyMeters, 0.05);
+    const rotatedOuterSafePoly = (outerSafePoly.length >= 3 ? outerSafePoly : polyMeters).map(rotatePt);
 
     let minV = Infinity, maxV = -Infinity;
-    rotatedPoly.forEach(([u, v]) => {
+    rotatedOuterSafePoly.forEach(([u, v]) => {
         if (v < minV) minV = v;
         if (v > maxV) maxV = v;
     });
 
     const allRealSegments = [];
-    let totalWorkTrackMeters = 0;
-    const headlandMarginM = Math.min(3.0, widthM * 0.4);
+    let totalWorkTrackMeters = headlandMetersTotal;
 
     let passIdx = 0;
-    for (let v = minV + widthM * 0.5; v <= maxV - widthM * 0.5; v += widthM) {
-        const intersectionsU = [];
-        for (let i = 0; i < rotatedPoly.length; i++) {
-            const p1 = rotatedPoly[i];
-            const p2 = rotatedPoly[(i + 1) % rotatedPoly.length];
-            if ((p1[1] <= v && p2[1] > v) || (p2[1] <= v && p1[1] > v)) {
-                const frac = (v - p1[1]) / (p2[1] - p1[1]);
-                const u = p1[0] + frac * (p2[0] - p1[0]);
-                intersectionsU.push(u);
-            }
-        }
-        intersectionsU.sort((a, b) => a - b);
+    let rowIdx = 0;
+    const halfSafe = widthM * 0.49;
+    const vStart = minV + widthM * 0.5 + shiftM;
 
-        for (let k = 0; k + 1 < intersectionsU.length; k += 2) {
-            const uStart = intersectionsU[k] + headlandMarginM;
-            const uEnd = intersectionsU[k + 1] - headlandMarginM;
+    for (let v = vStart; v <= maxV + widthM; v += widthM) {
+        const ivCenter = getLineIntervalsInPoly(rotatedWorkPoly, v);
+        if (ivCenter.length === 0) continue;
 
-            if (uEnd > uStart + 2) {
+        const ivTop = getLineIntervalsInPoly(rotatedOuterSafePoly, v + halfSafe);
+        const ivBot = getLineIntervalsInPoly(rotatedOuterSafePoly, v - halfSafe);
+        const safeIntervals = intersectIntervals(ivCenter, intersectIntervals(ivTop, ivBot));
+
+        let rowHasValidSeg = false;
+        for (const [uStart, uEnd] of safeIntervals) {
+            if (uEnd > uStart + 2.0) {
+                rowHasValidSeg = true;
                 const segLenM = uEnd - uStart;
                 totalWorkTrackMeters += segLenM;
 
                 const ptA = toLatLng(unrotatePt([uStart, v]));
                 const ptB = toLatLng(unrotatePt([uEnd, v]));
 
+                const swathPoly = [
+                    toLatLng(unrotatePt([uStart, v - halfSafe])),
+                    toLatLng(unrotatePt([uEnd,   v - halfSafe])),
+                    toLatLng(unrotatePt([uEnd,   v + halfSafe])),
+                    toLatLng(unrotatePt([uStart, v + halfSafe]))
+                ];
+
                 if (passIdx % 2 === 0) {
-                    allRealSegments.push([ptA, ptB, passIdx]);
+                    allRealSegments.push([ptA, ptB, rowIdx, swathPoly]);
                 } else {
-                    allRealSegments.push([ptB, ptA, passIdx]);
+                    allRealSegments.push([ptB, ptA, rowIdx, swathPoly]);
                 }
                 passIdx++;
             }
         }
+        if (rowHasValidSeg) rowIdx++;
     }
 
     const realPassesCount = Math.max(1, allRealSegments.length);
-    const turnsCount = Math.max(0, realPassesCount - 1);
+    const turnsCount = Math.max(0, realPassesCount - 1) + headlandRings;
 
-    // Technologinės vėžės sėjai (pvz. 24m / 6m = kas 4-a vaga pažymima auksine linija!)
     const tramlineEveryN = (category === 'Sėja' && tramlineWidthM >= widthM)
         ? Math.max(1, Math.round(tramlineWidthM / widthM))
         : 0;
@@ -1112,16 +1307,25 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
     const drawEveryN = Math.max(1, Math.ceil(allRealSegments.length / maxLinesToDraw));
     const snakePoints = [];
 
-    allRealSegments.forEach(([ptA, ptB, pIndex], idx) => {
-        const isTramline = tramlineEveryN > 0 && ((pIndex - tramlineOffset) % tramlineEveryN === 0);
+    allRealSegments.forEach(([ptA, ptB, pRowIndex, swathPoly], idx) => {
+        const isTramline = tramlineEveryN > 0 && ((pRowIndex - tramlineOffset) % tramlineEveryN === 0);
         if (isTramline) tramlinesCount++;
 
         if (idx % drawEveryN === 0 || isTramline) {
             snakePoints.push(ptA, ptB);
+
+            if (allRealSegments.length <= 70) {
+                L.polygon(swathPoly, {
+                    stroke: false,
+                    fillColor: isTramline ? '#F59E0B' : '#22C55E',
+                    fillOpacity: 0.16
+                }).addTo(previewAbLinesLayer);
+            }
+
             L.polyline([ptA, ptB], {
                 color: isTramline ? '#F59E0B' : '#4ADE80',
-                weight: isTramline ? 3.2 : (widthM <= 6 ? 1.7 : 2.5),
-                opacity: isTramline ? 0.95 : 0.85,
+                weight: isTramline ? 3.0 : 2.0,
+                opacity: 0.92,
                 dashArray: isTramline ? '8, 4' : null
             }).addTo(previewAbLinesLayer);
         }
@@ -1170,11 +1374,13 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
         fuelCostEur: fuelCostEur,
         totalCostEur: fuelCostEur,
         angleDeg: angleDeg,
+        headlandRings: headlandRings,
+        shiftM: shiftM,
         waypointsLatLng: snakePoints
     };
 
     const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-    setTxt('prev-stat-passes', `${realPassesCount} vagos`);
+    setTxt('prev-stat-passes', `${realPassesCount} vagos${headlandRings > 0 ? ` + ${headlandRings} galul.` : ''}`);
     setTxt('prev-stat-turns', `${turnsCount} apsisukimai`);
     setTxt('prev-stat-dist', `${totalDistKm} km`);
     setTxt('prev-stat-time', `~${hoursEst} val.`);
@@ -1185,7 +1391,7 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
 // ============================================================================
 // 📋 DARBO UŽDUOČIŲ SĄRAŠAS (SUPLANUOTA -> SIŲSTI -> UŽBAIGTI Į DARBŲ ŽURNALĄ)
 // ============================================================================
-function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel) {
+function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl) {
     if (!currentUser) return;
     if (unsubscribeFieldsTasks) unsubscribeFieldsTasks();
     if (unsubscribeDeereTasks) unsubscribeDeereTasks();
@@ -1280,6 +1486,12 @@ function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, 
                 if (widthInp && task.implementWidthM) widthInp.value = task.implementWidthM;
                 if (angleSlider && task.angleDeg !== undefined) angleSlider.value = task.angleDeg;
                 if (angleLbl && task.angleDeg !== undefined) angleLbl.textContent = `${task.angleDeg}° (Išsaugotas planas)`;
+                if (headlandSel && task.headlandRings !== undefined) headlandSel.value = String(task.headlandRings);
+                if (shiftInp) shiftInp.value = task.shiftM !== undefined ? String(task.shiftM) : '0';
+                if (shiftLbl) {
+                    const sVal = parseFloat(shiftInp?.value || '0') || 0;
+                    shiftLbl.textContent = `${sVal > 0 ? '+' : ''}${sVal.toFixed(1)} m`;
+                }
                 recalculateAllPreview();
                 showBottomToast(`🗺️ Parodytos suplanuoto darbo „${task.type}“ vagos (${task.angleDeg || 90}°)!`, "info");
             };
@@ -1371,6 +1583,8 @@ async function sendPlannedTaskToTractorCabin(fieldId, taskId) {
                 tractorName: targetTask.tractorName || 'John Deere 8R 370',
                 taskTitle: `${targetTask.type}: ${targetTask.product}`,
                 angleDeg: targetTask.angleDeg || 90,
+                headlandRings: targetTask.headlandRings !== undefined ? targetTask.headlandRings : 1,
+                shiftM: targetTask.shiftM || 0,
                 implementWidthM: targetTask.implementWidthM || 4.0,
                 updatedAt: new Date().toISOString()
             }
@@ -1413,7 +1627,6 @@ async function completeTaskAndSaveToFieldOperations(fieldId, taskId) {
             operations: operations
         };
 
-        // Jei tai buvo Sėja ir pažymėta atnaujinti lauko pasėlį -> iškart atnaujiname field.crop!
         let cropUpdatedMsg = '';
         if (targetTask.type === 'Sėja' && targetTask.updateFieldCrop && targetTask.sownCropName) {
             updatePayload.crop = targetTask.sownCropName;

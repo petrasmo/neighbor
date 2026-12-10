@@ -11,10 +11,13 @@ let navDemoTimer = null;
 let animFrameId = null;
 let wakeLockRef = null;
 let sharedAudioCtx = null;
+let demoState = { steps: [], stepIdx: 0, distOnStep: 0 };
 
 // 3D projekcijos duomenys (metrais nuo lauko centro)
 let fieldOrigin = { lat: 55.2885, lng: 23.9745, cosLat: 0.569 };
 let fieldPolyLocalM = []; // [{x, y}]
+let headlandRingsLocalM = []; // [[{x, y}, ...]]
+let headlandRingsLatLng = []; // [[[lat, lng], ...]]
 let abSegmentsLocalM = []; // [{passNumber, ax, ay, bx, by, isTramline}]
 let paintedSwathsLocalM = []; // [{p1:{x,y}, p2:{x,y}, p3:{x,y}, p4:{x,y}, isTramline}]
 
@@ -24,10 +27,12 @@ let navState = {
     soundEnabled: true,
     followTractor: true,
     isPainting: true,
+    demoIncludeHeadland: true,
     isDemoRunning: false,
     field: null,
     widthM: 6.0,
     angleDeg: 90,
+    headlandRings: 1,
     shiftOffsetM: 0,
     tramlineEveryN: 0,
     category: 'Sėja',
@@ -142,13 +147,19 @@ export function openTractorCabinNavigator(config) {
 
     const widthM = Math.max(1.5, Number(config.widthM || 6.0));
     const angleDeg = Number(config.angleDeg ?? 90);
+    const headlandRings = Number(config.headlandRings ?? 1);
+    const shiftOffsetM = Number(config.shiftM ?? 0);
     const tramlineEveryN = Number(config.tramlineEveryN || 0);
 
     navState.tramlineEveryN = tramlineEveryN;
-    navState.shiftOffsetM = 0;
+    navState.headlandRings = headlandRings;
+    navState.shiftOffsetM = shiftOffsetM;
 
-    const segments = buildFieldAbSegments(field, widthM, angleDeg, 0);
+    const segments = buildFieldAbSegments(field, widthM, angleDeg, shiftOffsetM, headlandRings);
     paintedSwathsLocalM = [];
+
+    const startX = headlandRingsLocalM[0]?.[0]?.x ?? abSegmentsLocalM[0]?.ax ?? fieldPolyLocalM[0]?.x ?? 0;
+    const startY = headlandRingsLocalM[0]?.[0]?.y ?? abSegmentsLocalM[0]?.ay ?? fieldPolyLocalM[0]?.y ?? 0;
 
     navState = {
         ...navState,
@@ -159,7 +170,8 @@ export function openTractorCabinNavigator(config) {
         field,
         widthM,
         angleDeg,
-        shiftOffsetM: 0,
+        headlandRings,
+        shiftOffsetM,
         tramlineEveryN,
         category: config.category || 'Lauko darbas',
         title: config.title || `${config.category || 'Darbas'} • ${field.name}`,
@@ -171,8 +183,8 @@ export function openTractorCabinNavigator(config) {
         targetHeadingDeg: angleDeg,
         crossTrackM: 0,
         gpsAccuracyM: 0.02,
-        tractorX: abSegmentsLocalM[0]?.ax || 0,
-        tractorY: abSegmentsLocalM[0]?.ay || 0,
+        tractorX: startX,
+        tractorY: startY,
         prevX: null,
         prevY: null,
         lastPaintPt: null,
@@ -314,36 +326,6 @@ function ensureNavigatorDom() {
             .jd-tick.on-red {
                 background: #ef4444;
                 filter: drop-shadow(0 0 10px #ef4444);
-            }.jd-tick {
-                flex: 1;
-                height: 26px;
-                background: #232d25;
-                transition: background 0.08s ease, filter 0.08s ease;
-            }
-            .jd-arrow-left {
-                clip-path: polygon(28% 0%, 100% 0%, 72% 50%, 100% 100%, 28% 100%, 0% 50%);
-            }
-            .jd-arrow-right {
-                clip-path: polygon(0% 0%, 72% 0%, 100% 50%, 72% 100%, 0% 100%, 28% 50%);
-            }
-            .jd-tick-center {
-                flex: 1.5;
-                height: 28px;
-                border-radius: 7px;
-                border: 2px solid #334036;
-            }
-            .jd-tick.on-green {
-                background: #22c55e;
-                border-color: #ffffff;
-                filter: drop-shadow(0 0 10px #22c55e);
-            }
-            .jd-tick.on-yellow {
-                background: #f59e0b;
-                filter: drop-shadow(0 0 8px #f59e0b);
-            }
-            .jd-tick.on-red {
-                background: #ef4444;
-                filter: drop-shadow(0 0 10px #ef4444);
             }
             .jd-viewport-wrap {
                 position: relative;
@@ -416,7 +398,6 @@ function ensureNavigatorDom() {
         </style>
 
         <div id="tractor-cabin-nav-modal">
-            <!-- 1. VIRŠUTINĖ JOHN DEERE COMMANDCENTER JUOSTA + ŠVIESLENTĖ -->
             <div class="jd-top-chrome">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
@@ -427,7 +408,6 @@ function ensureNavigatorDom() {
                         </div>
                     </div>
 
-                    <!-- 3D / 2D IR RTK REŽIMŲ PERJUNGIMAS -->
                     <div class="flex flex-wrap items-center gap-1.5">
                         <div class="flex items-center gap-1" style="background:#101711;padding:3px;border-radius:10px;border:1px solid #2c3d2f;">
                             <button type="button" id="btn-nav-view-3d" class="px-2.5 py-1.5 rounded-lg text-[11px] font-black cursor-pointer transition" style="background:#16a34a;color:#FFFFFF;">
@@ -447,6 +427,10 @@ function ensureNavigatorDom() {
                             </button>
                         </div>
 
+                        <button type="button" id="btn-nav-demo-headland" class="h-8 px-2.5 rounded-lg text-[11px] font-extrabold cursor-pointer" style="background:#0c2d42;color:#38BDF8;border:1px solid #0284C7;" title="Ar Demo važiavime pirmiausia apvažiuoti galulaukę">
+                            🔄 Galulaukė: ON
+                        </button>
+
                         <button type="button" id="btn-nav-toggle-sound" class="h-8 px-2.5 rounded-lg text-[11px] font-extrabold cursor-pointer" style="background:#1e2920;color:#4ADE80;border:1px solid #2e7d32;">
                             🔊 ON
                         </button>
@@ -456,7 +440,6 @@ function ensureNavigatorDom() {
                     </div>
                 </div>
 
-                <!-- JOHN DEERE 15 SEGMENTŲ ŠVIESLENTĖ (LIGHTBAR) -->
                 <div class="jd-lightbar-frame">
                     <div class="jd-lightbar-header">
                         <span id="nav-steer-left" class="font-mono text-xs sm:text-sm font-black" style="color:#475569;">◀◀ KAIRĖN</span>
@@ -472,18 +455,15 @@ function ensureNavigatorDom() {
                     </div>
                 </div>
 
-                <!-- 🔔 TECHNOLOGINĖS VĖŽĖS ALIARMAS -->
                 <div id="nav-tramline-alert" class="hidden font-black text-xs sm:text-sm uppercase tracking-wider py-1.5 px-3 rounded-xl text-center shadow-lg animate-pulse" style="margin-top:6px;background:#F59E0B;color:#0F172A;">
                     🛤️ TECHNOLOGINĖ VĖŽĖ – UŽDARYKITE VĖŽES PURKŠTUVUI!
                 </div>
             </div>
 
-            <!-- 2. PAGRINDINIS 3D KABINOS ARBA 2D ŽEMĖLAPIO EKRANAS -->
             <div class="jd-viewport-wrap" id="cabin-nav-viewport-wrap">
                 <canvas id="cabin-nav-3d-canvas"></canvas>
                 <div id="cabin-nav-leaflet-map"></div>
 
-                <!-- KAIRĖS PUSĖS JOHN DEERE TELEMETRIJOS SKYDAS -->
                 <div class="jd-float-panel" style="top: 12px; left: 14px; min-width: 142px; pointer-events: none;">
                     <div class="text-[10px] text-slate-400 uppercase font-bold">Greitis & Padargas</div>
                     <div id="nav-hud-speed" class="font-oswald text-2xl sm:text-3xl font-black text-white leading-tight">9.6 <span class="text-xs font-sans text-slate-400">km/h</span></div>
@@ -503,7 +483,6 @@ function ensureNavigatorDom() {
                     </div>
                 </div>
 
-                <!-- DEŠINĖS PUSĖS JOHN DEERE „SHIFT TRACK“ (LINIJOS PASTŪMIMAS) & ZOOM VALDIKLIAI -->
                 <div class="jd-float-panel" style="top: 12px; right: 16px; width: 146px;">
                     <div class="text-[10px] text-amber-400 uppercase font-black text-center mb-1.5">Shift Track (Linija)</div>
                     <div class="grid grid-cols-2 gap-1.5 mb-1.5">
@@ -522,7 +501,6 @@ function ensureNavigatorDom() {
                 </div>
             </div>
 
-            <!-- 3. APATINĖ JOHN DEERE KOMANDŲ JUOSTA -->
             <div class="jd-bottom-dock">
                 <button type="button" id="btn-nav-toggle-gps" class="h-12 rounded-xl font-black text-xs uppercase tracking-wider shadow-lg cursor-pointer flex items-center justify-center gap-1.5" style="background:#0284C7;color:#FFFFFF;">
                     <span>📡</span> <span id="lbl-nav-gps-btn">Įjungti Tikrą GPS</span>
@@ -562,6 +540,19 @@ function ensureNavigatorDom() {
     document.getElementById('btn-nav-view-2d')?.addEventListener('click', () => {
         navState.viewMode = '2d';
         applyViewModeUi();
+    });
+
+    document.getElementById('btn-nav-demo-headland')?.addEventListener('click', (e) => {
+        navState.demoIncludeHeadland = !navState.demoIncludeHeadland;
+        const btn = e.currentTarget;
+        if (navState.demoIncludeHeadland) {
+            btn.textContent = "🔄 Galulaukė: ON";
+            btn.style.color = "#38BDF8";
+        } else {
+            btn.textContent = "🔄 Galulaukė: OFF";
+            btn.style.color = "#94A3B8";
+        }
+        if (navState.isDemoRunning) startDemoDrive();
     });
 
     document.getElementById('btn-nav-toggle-sound')?.addEventListener('click', (e) => {
@@ -647,8 +638,32 @@ function ensureNavigatorDom() {
 
 function shiftTrackLines(deltaM) {
     navState.shiftOffsetM = +(navState.shiftOffsetM + deltaM).toFixed(3);
-    navState.segments = buildFieldAbSegments(navState.field, navState.widthM, navState.angleDeg, navState.shiftOffsetM);
+    navState.segments = buildFieldAbSegments(
+        navState.field,
+        navState.widthM,
+        navState.angleDeg,
+        navState.shiftOffsetM,
+        navState.headlandRings
+    );
     redraw2DLines();
+
+    // Jei per Demo paspaudžiamas Shift Track – išlaikome traktorių ant artimiausios vagos
+    if (navState.isDemoRunning && demoState.steps[demoState.stepIdx]?.type === 'pass' && abSegmentsLocalM.length > 0) {
+        let bestIdx = 0;
+        let bestD = Infinity;
+        abSegmentsLocalM.forEach((s, idx) => {
+            const dx = s.bx - s.ax, dy = s.by - s.ay;
+            const len2 = dx * dx + dy * dy || 1;
+            const t = Math.max(0, Math.min(1, ((navState.tractorX - s.ax) * dx + (navState.tractorY - s.ay) * dy) / len2));
+            const px = navState.tractorX - (s.ax + t * dx);
+            const py = navState.tractorY - (s.ay + t * dy);
+            const d = px * px + py * py;
+            if (d < bestD) { bestD = d; bestIdx = idx; }
+        });
+        demoState.steps[demoState.stepIdx].passIdx = bestIdx;
+        navState.currentPassIdx = bestIdx;
+    }
+
     const lbl = document.getElementById('lbl-shift-offset');
     if (lbl) {
         const cm = Math.round(navState.shiftOffsetM * 100);
@@ -755,7 +770,10 @@ function updateNavigatorHeaderUi() {
     const wEl = document.getElementById('nav-hud-width');
     if (wEl) wEl.textContent = `${navState.widthM.toFixed(1)} m`;
     const shiftEl = document.getElementById('lbl-shift-offset');
-    if (shiftEl) shiftEl.textContent = `Poslinkis: 0 cm`;
+    if (shiftEl) {
+        const cm = Math.round(navState.shiftOffsetM * 100);
+        shiftEl.textContent = `Poslinkis: ${cm > 0 ? '+' : ''}${cm} cm`;
+    }
     updateModeButtonsUi();
     updatePaintButtonUi();
     updateCameraButtonUi();
@@ -800,7 +818,6 @@ function render3DJohnDeereFrame() {
 
     const horizonY = H * 0.22;
 
-    // 1. MĖLYNAS JOHN DEERE DANGUS IR HORIZONTAS
     const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
     skyGrad.addColorStop(0, '#092452');
     skyGrad.addColorStop(0.65, '#1d69c4');
@@ -808,7 +825,6 @@ function render3DJohnDeereFrame() {
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, W, horizonY);
 
-    // 2. DIRVOS / LAUKO FONAS (KAIP JOHN DEERE GS3 PERSPEKTYVA)
     const groundGrad = ctx.createLinearGradient(0, horizonY, 0, H);
     groundGrad.addColorStop(0, '#5a6d7e');
     groundGrad.addColorStop(0.08, '#46545d');
@@ -914,12 +930,18 @@ function render3DJohnDeereFrame() {
         ctx.restore();
     };
 
-    // 3. TIKROJO LAUKO POLIGONO PAGRINDAS IR GELTONOS RIBOS 3D ERDVĖJE
     if (fieldPolyLocalM.length >= 3) {
         drawClippedPoly3D(fieldPolyLocalM, 'rgba(34, 92, 54, 0.34)', '#FACC15', 3);
     }
 
-    // 4. NUDIRBTO PLOTO JUOSTOS (JOHN DEERE MĖLYNA PADENGIMO JUOSTA PASKUI PADARGĄ!)
+    headlandRingsLocalM.forEach(ring => {
+        for (let i = 0; i < ring.length; i++) {
+            const a = ring[i];
+            const b = ring[(i + 1) % ring.length];
+            drawClippedLine3D(a.x, a.y, b.x, b.y, '#38BDF8', 2.6, [10, 6]);
+        }
+    });
+
     for (let i = 0; i < paintedSwathsLocalM.length; i++) {
         const sw = paintedSwathsLocalM[i];
         const dx = sw.p1.x - navState.tractorX;
@@ -932,7 +954,6 @@ function render3DJohnDeereFrame() {
         drawClippedPoly3D([sw.p1, sw.p2, sw.p3, sw.p4], fillCol, 'rgba(125, 211, 252, 0.25)', 1);
     }
 
-    // 5. VISOS LYGIAGREČIOS 3D VAGOS (AB LINIJOS)
     abSegmentsLocalM.forEach((seg, idx) => {
         const isCurrent = idx === navState.currentPassIdx;
         if (isCurrent) {
@@ -945,7 +966,6 @@ function render3DJohnDeereFrame() {
         }
     });
 
-    // 6. 3D TRAKTORIUS SU TIKRO PLOČIO PADARGU (CENTRE APAČIOJE, KAIP JOHN DEERE!)
     const tractorScreen = projectCamPt(0, camBackM);
     const implLeftScreen = projectCamPt(-navState.widthM * 0.5, camBackM - 2.3);
     const implRightScreen = projectCamPt(navState.widthM * 0.5, camBackM - 2.3);
@@ -955,7 +975,6 @@ function render3DJohnDeereFrame() {
     const scale = Math.max(0.75, Math.min(1.5, (W / 900) * navState.zoom3d));
 
     ctx.save();
-    // A) Padargo darbinė juosta
     ctx.strokeStyle = navState.isPainting ? '#22C55E' : '#94A3B8';
     ctx.lineWidth = Math.max(6, 9 * scale);
     ctx.lineCap = 'round';
@@ -966,7 +985,6 @@ function render3DJohnDeereFrame() {
     ctx.lineTo(implRightScreen.sx, implRightScreen.sy);
     ctx.stroke();
 
-    // Jungtis nuo traktoriaus iki padargo
     ctx.shadowBlur = 0;
     ctx.strokeStyle = '#94A3B8';
     ctx.lineWidth = Math.max(3, 4 * scale);
@@ -975,13 +993,11 @@ function render3DJohnDeereFrame() {
     ctx.lineTo(tx, implLeftScreen.sy);
     ctx.stroke();
 
-    // B) Šešėlis po traktoriumi
     ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
     ctx.beginPath();
     ctx.ellipse(tx, ty + 6 * scale, 26 * scale, 32 * scale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // C) Galiniai platūs traktoriaus ratai
     ctx.fillStyle = '#0f172a';
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 2;
@@ -991,12 +1007,10 @@ function render3DJohnDeereFrame() {
     ctx.fillRect(tx + 13 * scale, ty - 4 * scale, rw, rh);
     ctx.strokeRect(tx + 13 * scale, ty - 4 * scale, rw, rh);
 
-    // D) Priekiniai siauresni ratai
     const fw = 7 * scale, fh = 16 * scale;
     ctx.fillRect(tx - 18 * scale, ty - 28 * scale, fw, fh);
     ctx.fillRect(tx + 11 * scale, ty - 28 * scale, fw, fh);
 
-    // E) Žalias John Deere variklio kapotas
     ctx.fillStyle = '#16a34a';
     ctx.strokeStyle = '#86efac';
     ctx.lineWidth = 1.5;
@@ -1005,11 +1019,9 @@ function render3DJohnDeereFrame() {
     ctx.fill();
     ctx.stroke();
 
-    // Geltona juostelė ant kapoto
     ctx.fillStyle = '#facc15';
     ctx.fillRect(tx - 10 * scale, ty - 26 * scale, 20 * scale, 3 * scale);
 
-    // F) Kabina su stiklu ir geltonu RTK grybuku ant stogo
     ctx.fillStyle = '#14532d';
     ctx.strokeStyle = '#4ade80';
     ctx.lineWidth = 2;
@@ -1029,7 +1041,6 @@ function render3DJohnDeereFrame() {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Nukrypimo linija į aktyvią AB vagą
     if (Math.abs(navState.crossTrackM) > 0.02) {
         const lineTarget = projectCamPt(-navState.crossTrackM, camBackM + 6);
         ctx.strokeStyle = Math.abs(navState.crossTrackM) > (navState.mode === 'rtk' ? 0.08 : 0.4) ? '#ef4444' : '#facc15';
@@ -1084,7 +1095,7 @@ function initCabinMap() {
 
     redraw2DLines();
 
-    const startPt = navState.segments[0]?.ptA || coords[0];
+    const startPt = headlandRingsLatLng[0]?.[0] || navState.segments[0]?.ptA || coords[0];
     navTractorMarker = L.marker(startPt, {
         icon: L.divIcon({
             className: 'cabin-tractor-icon',
@@ -1113,16 +1124,118 @@ function redraw2DLines() {
     }).addTo(navLinesLayer);
     navFieldBounds = fieldPoly.getBounds();
 
+    headlandRingsLatLng.forEach(ring => {
+        L.polyline(ring, {
+            color: '#38BDF8',
+            weight: 2.4,
+            opacity: 0.9,
+            dashArray: '6, 4'
+        }).addTo(navLinesLayer);
+    });
+
     navState.segments.forEach(seg => {
         L.polyline([seg.ptA, seg.ptB], {
-            color: seg.isTramline ? '#F59E0B' : 'rgba(255,255,255,0.65)',
-            weight: seg.isTramline ? 3.5 : 1.8,
-            dashArray: seg.isTramline ? '10, 5' : '5, 5'
+            color: seg.isTramline ? '#F59E0B' : '#4ADE80',
+            weight: seg.isTramline ? 3.5 : 2.0,
+            dashArray: seg.isTramline ? '10, 5' : null
         }).addTo(navLinesLayer);
     });
 }
 
-function buildFieldAbSegments(field, widthM, angleDeg, shiftOffsetM = 0) {
+// ============================================================================
+// 📐 JOHN DEERE GALULAUKĖS IR SAUGIŲ VAGŲ MATEMATIKA
+// ============================================================================
+function buildInsetPolygonMeters(poly, insetM) {
+    if (!poly || poly.length < 3 || insetM <= 0) return poly;
+
+    let area2 = 0;
+    for (let i = 0; i < poly.length; i++) {
+        const p1 = poly[i];
+        const p2 = poly[(i + 1) % poly.length];
+        area2 += p1[0] * p2[1] - p2[0] * p1[1];
+    }
+    const sign = area2 >= 0 ? 1 : -1;
+
+    const n = poly.length;
+    const offsetLines = [];
+    for (let i = 0; i < n; i++) {
+        const p1 = poly[i];
+        const p2 = poly[(i + 1) % n];
+        const dx = p2[0] - p1[0];
+        const dy = p2[1] - p1[1];
+        const len = Math.hypot(dx, dy);
+        if (len < 0.01) continue;
+        const nx = (-dy / len) * sign;
+        const ny = (dx / len) * sign;
+        offsetLines.push({
+            p1: [p1[0] + nx * insetM, p1[1] + ny * insetM],
+            p2: [p2[0] + nx * insetM, p2[1] + ny * insetM]
+        });
+    }
+    if (offsetLines.length < 3) return [];
+
+    const result = [];
+    const m = offsetLines.length;
+    for (let i = 0; i < m; i++) {
+        const l1 = offsetLines[(i - 1 + m) % m];
+        const l2 = offsetLines[i];
+        const a1 = l1.p2[1] - l1.p1[1];
+        const b1 = l1.p1[0] - l1.p2[0];
+        const c1 = a1 * l1.p1[0] + b1 * l1.p1[1];
+
+        const a2 = l2.p2[1] - l2.p1[1];
+        const b2 = l2.p1[0] - l2.p2[0];
+        const c2 = a2 * l2.p1[0] + b2 * l2.p1[1];
+
+        const det = a1 * b2 - a2 * b1;
+        if (Math.abs(det) < 1e-6) {
+            result.push(l2.p1);
+        } else {
+            const ix = (b2 * c1 - b1 * c2) / det;
+            const iy = (a1 * c2 - a2 * c1) / det;
+            const distFromCorner = Math.hypot(ix - l2.p1[0], iy - l2.p1[1]);
+            if (distFromCorner > insetM * 2.5) {
+                result.push(l1.p2);
+                result.push(l2.p1);
+            } else {
+                result.push([ix, iy]);
+            }
+        }
+    }
+    return result;
+}
+
+function getLineIntervalsInPoly(rotatedPoly, v) {
+    const xs = [];
+    for (let i = 0; i < rotatedPoly.length; i++) {
+        const p1 = rotatedPoly[i];
+        const p2 = rotatedPoly[(i + 1) % rotatedPoly.length];
+        if ((p1[1] <= v && p2[1] > v) || (p2[1] <= v && p1[1] > v)) {
+            const frac = (v - p1[1]) / (p2[1] - p1[1]);
+            xs.push(p1[0] + frac * (p2[0] - p1[0]));
+        }
+    }
+    xs.sort((a, b) => a - b);
+    const intervals = [];
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+        if (xs[k + 1] > xs[k]) intervals.push([xs[k], xs[k + 1]]);
+    }
+    return intervals;
+}
+
+function intersectIntervals(aList, bList) {
+    const res = [];
+    for (const [a1, a2] of aList) {
+        for (const [b1, b2] of bList) {
+            const s = Math.max(a1, b1);
+            const e = Math.min(a2, b2);
+            if (e > s) res.push([s, e]);
+        }
+    }
+    return res;
+}
+
+function buildFieldAbSegments(field, widthM, angleDeg, shiftOffsetM = 0, headlandRings = 1) {
     const coords = field.polygonCoordinates.map(p => [
         Number(Array.isArray(p) ? p[0] : p.lat),
         Number(Array.isArray(p) ? p[1] : p.lng)
@@ -1137,10 +1250,23 @@ function buildFieldAbSegments(field, widthM, angleDeg, shiftOffsetM = 0) {
     const toMeters = ([lat, lng]) => [(lng - centerLng) * 111320 * cosLat, (lat - centerLat) * 111320];
     const toLatLng = ([x, y]) => [centerLat + y / 111320, centerLng + x / (111320 * cosLat)];
 
-    fieldPolyLocalM = coords.map(c => {
-        const m = toMeters(c);
-        return { x: m[0], y: m[1] };
-    });
+    const polyMeters = coords.map(toMeters);
+    fieldPolyLocalM = polyMeters.map(m => ({ x: m[0], y: m[1] }));
+
+    headlandRingsLocalM = [];
+    headlandRingsLatLng = [];
+    for (let r = 0; r < headlandRings; r++) {
+        const ringPoly = buildInsetPolygonMeters(polyMeters, (r + 0.5) * widthM);
+        if (ringPoly.length >= 3) {
+            headlandRingsLocalM.push(ringPoly.map(p => ({ x: p[0], y: p[1] })));
+            headlandRingsLatLng.push([...ringPoly.map(toLatLng), toLatLng(ringPoly[0])]);
+        }
+    }
+
+    const innerWorkPolyMeters = headlandRings > 0
+        ? buildInsetPolygonMeters(polyMeters, (headlandRings - 0.5) * widthM)
+        : polyMeters;
+    const workPoly = innerWorkPolyMeters.length >= 3 ? innerWorkPolyMeters : polyMeters;
 
     const rad = ((90 - angleDeg) * Math.PI) / 180;
     const cosA = Math.cos(-rad);
@@ -1148,39 +1274,41 @@ function buildFieldAbSegments(field, widthM, angleDeg, shiftOffsetM = 0) {
     const rot = ([x, y]) => [x * cosA - y * sinA, x * sinA + y * cosA];
     const unrot = ([u, v]) => [u * cosA + v * sinA, -u * sinA + v * cosA];
 
-    const rotatedPoly = coords.map(toMeters).map(rot);
+    const rotatedWorkPoly = workPoly.map(rot);
+    const outerSafePoly = buildInsetPolygonMeters(polyMeters, 0.05);
+    const rotatedOuterSafePoly = (outerSafePoly.length >= 3 ? outerSafePoly : polyMeters).map(rot);
+
     let minV = Infinity, maxV = -Infinity;
-    rotatedPoly.forEach(([, v]) => {
+    rotatedOuterSafePoly.forEach(([, v]) => {
         if (v < minV) minV = v;
         if (v > maxV) maxV = v;
     });
 
     const tramEvery = navState.tramlineEveryN;
     const tramOffset = tramEvery > 0 ? Math.floor(tramEvery / 2) : 0;
-    const margin = Math.min(2.5, widthM * 0.35);
+    const halfSafe = widthM * 0.49;
     const segments = [];
     abSegmentsLocalM = [];
     let pIdx = 0;
+    let rowIdx = 0;
 
-    for (let v = minV + widthM * 0.5 + shiftOffsetM; v <= maxV - widthM * 0.2; v += widthM) {
-        const hits = [];
-        for (let i = 0; i < rotatedPoly.length; i++) {
-            const p1 = rotatedPoly[i];
-            const p2 = rotatedPoly[(i + 1) % rotatedPoly.length];
-            if ((p1[1] <= v && p2[1] > v) || (p2[1] <= v && p1[1] > v)) {
-                hits.push(p1[0] + ((v - p1[1]) / (p2[1] - p1[1])) * (p2[0] - p1[0]));
-            }
-        }
-        hits.sort((a, b) => a - b);
-        for (let k = 0; k + 1 < hits.length; k += 2) {
-            const u1 = hits[k] + margin;
-            const u2 = hits[k + 1] - margin;
-            if (u2 > u1 + 2) {
+    for (let v = minV + widthM * 0.5 + shiftOffsetM; v <= maxV + widthM; v += widthM) {
+        const ivCenter = getLineIntervalsInPoly(rotatedWorkPoly, v);
+        if (ivCenter.length === 0) continue;
+
+        const ivTop = getLineIntervalsInPoly(rotatedOuterSafePoly, v + halfSafe);
+        const ivBot = getLineIntervalsInPoly(rotatedOuterSafePoly, v - halfSafe);
+        const safeIntervals = intersectIntervals(ivCenter, intersectIntervals(ivTop, ivBot));
+
+        let rowHasValidSeg = false;
+        for (const [u1, u2] of safeIntervals) {
+            if (u2 > u1 + 2.0) {
+                rowHasValidSeg = true;
                 const xyA = unrot([u1, v]);
                 const xyB = unrot([u2, v]);
                 const a = toLatLng(xyA);
                 const b = toLatLng(xyB);
-                const isTramline = tramEvery > 0 && ((pIdx - tramOffset) % tramEvery === 0);
+                const isTramline = tramEvery > 0 && ((rowIdx - tramOffset) % tramEvery === 0);
                 const flip = pIdx % 2 === 1;
 
                 segments.push({
@@ -1200,12 +1328,13 @@ function buildFieldAbSegments(field, widthM, angleDeg, shiftOffsetM = 0) {
                 pIdx++;
             }
         }
+        if (rowHasValidSeg) rowIdx++;
     }
     return segments;
 }
 
 function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHeadingDeg = null) {
-    if (navState.segments.length === 0) return;
+    if (navState.segments.length === 0 && forcedPassIdx !== 'headland') return;
 
     if (navState.mode === 'phone' && navState.kalmanLat !== null && forcedPassIdx === null) {
         const alpha = 0.45;
@@ -1243,44 +1372,51 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHea
         navMap.panTo([lat, lng], { animate: true, duration: 0.18 });
     }
 
-    const cosLat = fieldOrigin.cosLat;
-    let bestIdx = forcedPassIdx !== null ? forcedPassIdx : 0;
+    const isHeadlandLeg = forcedPassIdx === 'headland';
+    let activeSeg = null;
     let bestSignedCrossM = 0;
 
-    const calcSignedCross = (seg) => {
-        const dx = (seg.ptB[1] - seg.ptA[1]) * 111320 * cosLat;
-        const dy = (seg.ptB[0] - seg.ptA[0]) * 111320;
-        const len = Math.max(0.1, Math.hypot(dx, dy));
-        const px = (lng - seg.ptA[1]) * 111320 * cosLat;
-        const py = (lat - seg.ptA[0]) * 111320;
-        const segHeading = (Math.atan2(dx, dy) * 180) / Math.PI;
-        let angleDiff = Math.abs(((navState.targetHeadingDeg - segHeading + 540) % 360) - 180);
-        const dirSign = angleDiff > 90 ? -1 : 1;
-        return ((px * dy - py * dx) / len) * dirSign;
-    };
-
-    if (forcedPassIdx !== null && navState.segments[forcedPassIdx]) {
-        bestSignedCrossM = calcSignedCross(navState.segments[forcedPassIdx]);
+    if (isHeadlandLeg) {
+        navState.currentPassIdx = -1;
     } else {
-        let bestAbsDist = Infinity;
-        navState.segments.forEach((seg, idx) => {
-            const sc = calcSignedCross(seg);
-            if (Math.abs(sc) < bestAbsDist) {
-                bestAbsDist = Math.abs(sc);
-                bestSignedCrossM = sc;
-                bestIdx = idx;
+        const cosLat = fieldOrigin.cosLat;
+        let bestIdx = forcedPassIdx !== null ? forcedPassIdx : 0;
+
+        const calcSignedCross = (seg) => {
+            const dx = (seg.ptB[1] - seg.ptA[1]) * 111320 * cosLat;
+            const dy = (seg.ptB[0] - seg.ptA[0]) * 111320;
+            const len = Math.max(0.1, Math.hypot(dx, dy));
+            const px = (lng - seg.ptA[1]) * 111320 * cosLat;
+            const py = (lat - seg.ptA[0]) * 111320;
+            const segHeading = (Math.atan2(dx, dy) * 180) / Math.PI;
+            let angleDiff = Math.abs(((navState.targetHeadingDeg - segHeading + 540) % 360) - 180);
+            const dirSign = angleDiff > 90 ? -1 : 1;
+            return ((px * dy - py * dx) / len) * dirSign;
+        };
+
+        if (forcedPassIdx !== null && navState.segments[forcedPassIdx]) {
+            bestSignedCrossM = calcSignedCross(navState.segments[forcedPassIdx]);
+        } else {
+            let bestAbsDist = Infinity;
+            navState.segments.forEach((seg, idx) => {
+                const sc = calcSignedCross(seg);
+                if (Math.abs(sc) < bestAbsDist) {
+                    bestAbsDist = Math.abs(sc);
+                    bestSignedCrossM = sc;
+                    bestIdx = idx;
+                }
+            });
+        }
+
+        activeSeg = navState.segments[bestIdx];
+
+        if (bestIdx !== navState.currentPassIdx) {
+            navState.lastPaintPt = null;
+            navState.lastPaintXY = null;
+            navState.currentPassIdx = bestIdx;
+            if (activeSeg) {
+                playCabinTone(activeSeg.isTramline ? 'tramline' : 'pass');
             }
-        });
-    }
-
-    const activeSeg = navState.segments[bestIdx];
-
-    if (bestIdx !== navState.currentPassIdx) {
-        navState.lastPaintPt = null;
-        navState.lastPaintXY = null;
-        navState.currentPassIdx = bestIdx;
-        if (activeSeg) {
-            playCabinTone(activeSeg.isTramline ? 'tramline' : 'pass');
         }
     }
 
@@ -1289,7 +1425,7 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHea
     if (navState.isPainting) {
         if (navState.lastPaintPt && navState.lastPaintXY) {
             const stepM = Math.hypot(xy.x - navState.lastPaintXY.x, xy.y - navState.lastPaintXY.y);
-            if (stepM >= 0.5 && stepM < 20) {
+            if (stepM >= 0.4 && stepM < 20) {
                 paintGroundSwath(navState.lastPaintPt, [lat, lng], navState.lastPaintXY, xy, navState.widthM, activeSeg?.isTramline);
                 navState.coveredAreaHa += (stepM * navState.widthM) / 10000;
                 navState.lastPaintPt = [lat, lng];
@@ -1309,16 +1445,16 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHea
         tramBanner?.classList.add('hidden');
     }
 
-    updateLightbarHud(bestSignedCrossM);
+    updateLightbarHud(bestSignedCrossM, isHeadlandLeg);
 
     const totalHa = Math.max(0.1, Number(navState.field.areaHa || 1));
     const clampedHa = Math.min(totalHa, navState.coveredAreaHa);
     const pct = Math.min(100, Math.round((clampedHa / totalHa) * 100));
 
     const passEl = document.getElementById('nav-hud-pass');
-    if (passEl) passEl.textContent = `#${activeSeg?.passNumber || 1} / ${navState.segments.length}`;
+    if (passEl) passEl.textContent = isHeadlandLeg ? `Galulaukė` : `#${activeSeg?.passNumber || 1} / ${navState.segments.length}`;
     const passMini = document.getElementById('nav-hud-pass-mini');
-    if (passMini) passMini.textContent = `VAGA #${activeSeg?.passNumber || 1}`;
+    if (passMini) passMini.textContent = isHeadlandLeg ? `🔄 GALULAUKĖ` : `VAGA #${activeSeg?.passNumber || 1}`;
     const spdEl = document.getElementById('nav-hud-speed');
     if (spdEl) spdEl.innerHTML = `${speedKmh.toFixed(1)} <span class="text-xs font-sans text-slate-400">km/h</span>`;
     const areaEl = document.getElementById('nav-hud-area');
@@ -1347,7 +1483,7 @@ function paintGroundSwath(pt1, pt2, xy1, xy2, widthM, isTramline) {
     const p3 = { x: xy2.x - nx, y: xy2.y - ny };
     const p4 = { x: xy2.x + nx, y: xy2.y + ny };
     paintedSwathsLocalM.push({ p1, p2, p3, p4, isTramline: !!isTramline });
-    if (paintedSwathsLocalM.length > 4500) paintedSwathsLocalM.shift();
+    if (paintedSwathsLocalM.length > 5000) paintedSwathsLocalM.shift();
 
     if (navCoverageLayer) {
         const polyCoords = [
@@ -1365,11 +1501,30 @@ function paintGroundSwath(pt1, pt2, xy1, xy2, widthM, isTramline) {
     }
 }
 
-function updateLightbarHud(crossTrackM) {
+function updateLightbarHud(crossTrackM, isHeadland = false) {
+    const txtEl = document.getElementById('nav-cross-track-text');
+    const leftEl = document.getElementById('nav-steer-left');
+    const rightEl = document.getElementById('nav-steer-right');
+
+    if (isHeadland) {
+        for (let i = -7; i <= 7; i++) {
+            const el = document.getElementById(`nav-led-${i}`);
+            if (!el) continue;
+            const dirCls = i < 0 ? 'jd-arrow-left' : (i > 0 ? 'jd-arrow-right' : 'jd-tick-center');
+            el.className = `jd-tick ${dirCls}`;
+            if (i === 0) el.classList.add('on-green');
+        }
+        if (txtEl) {
+            txtEl.className = 'jd-center-readout';
+            txtEl.textContent = `🔄 GALULAUKĖ`;
+        }
+        if (leftEl) leftEl.style.color = "#475569";
+        if (rightEl) rightEl.style.color = "#475569";
+        return;
+    }
+
     const isRtk = navState.mode === 'rtk';
     const stepM = isRtk ? 0.02 : 0.15;
-    // crossTrackM > 0 reiškia: traktorius per dešinėje -> reikia sukti ◀ KAIRĖN
-    // Todėl „Chase the light“ (vykis švieselę) kryptis: steerSteps < 0 (KAIRĖ), steerSteps > 0 (DEŠINĖ)
     const steerSteps = Math.max(-7, Math.min(7, Math.round(-crossTrackM / stepM)));
 
     if (Math.abs(steerSteps) >= 4 && Date.now() - navState.lastOffTrackBeepMs > 2800) {
@@ -1390,10 +1545,6 @@ function updateLightbarHud(crossTrackM) {
             el.classList.add(Math.abs(i) >= 5 ? 'on-red' : 'on-yellow');
         }
     }
-
-    const txtEl = document.getElementById('nav-cross-track-text');
-    const leftEl = document.getElementById('nav-steer-left');
-    const rightEl = document.getElementById('nav-steer-right');
 
     const absCm = Math.round(Math.abs(crossTrackM) * 100);
     const valStr = absCm < 100 ? `${absCm} cm` : `${Math.abs(crossTrackM).toFixed(2)} m`;
@@ -1417,6 +1568,7 @@ function updateLightbarHud(crossTrackM) {
         }
     }
 }
+
 function startDemoDrive() {
     stopGpsAndDemoOnly();
     navState.isDemoRunning = true;
@@ -1434,34 +1586,83 @@ function startDemoDrive() {
     if (btnLbl) btnLbl.textContent = "Įjungti Tikrą GPS";
     if (badge) badge.textContent = "▶️ Demo važiavimas (3D)";
 
-    let passIdx = 0;
-    let progress = 0;
+    const steps = [];
+    const cosLat = fieldOrigin.cosLat;
+
+    if (navState.demoIncludeHeadland && headlandRingsLatLng.length > 0) {
+        headlandRingsLatLng.forEach(ring => {
+            for (let i = 0; i < ring.length - 1; i++) {
+                const a = ring[i];
+                const b = ring[i + 1];
+                const lenM = Math.hypot((b[1] - a[1]) * 111320 * cosLat, (b[0] - a[0]) * 111320);
+                if (lenM > 0.4) {
+                    steps.push({ type: 'headland', ptA: a, ptB: b, lenM, newGroup: i === 0 });
+                }
+            }
+        });
+    }
+
+    navState.segments.forEach((seg, idx) => {
+        steps.push({ type: 'pass', passIdx: idx, newGroup: true });
+    });
+
+    if (steps.length === 0) return;
+
+    demoState = { steps, stepIdx: 0, distOnStep: 0 };
+    const speedMetersPerTick = 0.85;
 
     navDemoTimer = setInterval(() => {
-        const seg = navState.segments[passIdx];
-        if (!seg) return;
+        const st = demoState.steps[demoState.stepIdx];
+        if (!st) return;
 
-        progress += 0.012;
-        if (progress > 1) {
-            progress = 0;
-            passIdx = (passIdx + 1) % navState.segments.length;
-            if (passIdx === 0) {
+        let ptA, ptB, lenM;
+        if (st.type === 'headland') {
+            ptA = st.ptA;
+            ptB = st.ptB;
+            lenM = st.lenM;
+        } else {
+            const seg = navState.segments[st.passIdx];
+            if (!seg) {
+                demoState.distOnStep = 0;
+                demoState.stepIdx = (demoState.stepIdx + 1) % demoState.steps.length;
+                return;
+            }
+            ptA = seg.ptA;
+            ptB = seg.ptB;
+            lenM = Math.max(1, Math.hypot((ptB[1] - ptA[1]) * 111320 * cosLat, (ptB[0] - ptA[0]) * 111320));
+        }
+
+        demoState.distOnStep += speedMetersPerTick;
+        if (demoState.distOnStep > lenM) {
+            demoState.distOnStep = 0;
+            demoState.stepIdx = (demoState.stepIdx + 1) % demoState.steps.length;
+            const nextSt = demoState.steps[demoState.stepIdx];
+            if (demoState.stepIdx === 0) {
                 paintedSwathsLocalM = [];
                 navCoverageLayer?.clearLayers();
                 navState.coveredAreaHa = 0;
+                navState.lastPaintPt = null;
+                navState.lastPaintXY = null;
+                navState.prevX = null;
+                navState.prevY = null;
+            } else if (nextSt.newGroup) {
+                navState.lastPaintPt = null;
+                navState.lastPaintXY = null;
+                navState.prevX = null;
+                navState.prevY = null;
             }
-            navState.lastPaintPt = null;
-            navState.lastPaintXY = null;
-            navState.prevX = null;
-            navState.prevY = null;
             return;
         }
 
-        const lat = seg.ptA[0] + (seg.ptB[0] - seg.ptA[0]) * progress;
-        const lng = seg.ptA[1] + (seg.ptB[1] - seg.ptA[1]) * progress;
-        const wobbleDeg = Math.sin(progress * Math.PI * 4) * (navState.mode === 'rtk' ? 0.0000004 : 0.000004);
-        processTractorPosition(lat + wobbleDeg, lng, 9.6, passIdx);
-    }, 60);
+        const t = Math.min(1, demoState.distOnStep / lenM);
+        const lat = ptA[0] + (ptB[0] - ptA[0]) * t;
+        const lng = ptA[1] + (ptB[1] - ptA[1]) * t;
+        const wobbleDeg = st.type === 'headland'
+            ? 0
+            : Math.sin(t * Math.PI * 4) * (navState.mode === 'rtk' ? 0.0000004 : 0.000004);
+
+        processTractorPosition(lat + wobbleDeg, lng, 9.6, st.type === 'headland' ? 'headland' : st.passIdx);
+    }, 55);
 }
 
 function startRealPhoneGps() {
