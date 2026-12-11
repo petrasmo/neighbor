@@ -1,63 +1,108 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="100%" height="100%">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" width="500" height="500">
   <defs>
-    <!-- Traktoriaus kėbulo žalia -->
-    <linearGradient id="trGreen" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#15803D" />
-      <stop offset="100%" stop-color="#16A34A" />
+    <linearGradient id="leafGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4F53A"/>
+      <stop offset="55%" stop-color="#8FD81E"/>
+      <stop offset="100%" stop-color="#4FA310"/>
     </linearGradient>
 
-    <!-- Ratlankių geltona/auksinė -->
-    <linearGradient id="rimGold" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F59E0B" />
-      <stop offset="100%" stop-color="#FBBF24" />
+    <linearGradient id="tractorGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#C6F032"/>
+      <stop offset="100%" stop-color="#61B814"/>
     </linearGradient>
 
-    <!-- Švelnus šešėlis po traktoriu -->
-    <filter id="tractorShadow" x="-10%" y="-10%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000000" flood-opacity="0.25" />
-    </filter>
+    <linearGradient id="swooshGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#76C91A"/>
+      <stop offset="50%" stop-color="#B8EC32"/>
+      <stop offset="100%" stop-color="#76C91A"/>
+    </linearGradient>
   </defs>
 
-  <!-- ==================== TIK TRAKTORIUS (SUCENTRUOTAS) ==================== -->
-  <g transform="translate(0, 5)" filter="url(#tractorShadow)">
-    
-    <!-- Dirvos vaga apačioje -->
-    <path d="M 25 156 Q 95 150 175 156" fill="none" stroke="#22C55E" stroke-width="4" stroke-linecap="round"/>
+  <!-- Fonas -->
+  <rect width="500" height="500" fill="#052C1B"/>
 
-    <!-- Duslintuvas su žaliu lapeliu -->
-    <rect x="126" y="44" width="6" height="36" rx="2" fill="#334155"/>
-    <path d="M 129 42 C 122 34 138 30 137 40 Z" fill="#22C55E"/>
+  <!-- Lapai -->
+  <path d="M 228,146 Q 260,102 328,95 Q 324,145 304,175 L 254,187 Z" fill="url(#leafGrad)"/>
+  <path d="M 251,187 Q 268,150 295,127 Q 273,155 260,187 Z" fill="#052C1B"/>
+  <path d="M 143,132 Q 216,131 248,185 Q 204,185 170,212 Q 144,182 143,132 Z" fill="url(#leafGrad)"/>
+  <path d="M 225,259 Q 243,234 261,222 L 263,249 Q 244,254 225,259 Z" fill="url(#leafGrad)"/>
 
-    <!-- Kabinos stogas -->
-    <path d="M 52 42 L 118 42 Q 123 42 122 47 L 118 53 L 48 53 Q 48 42 52 42 Z" fill="#15803D"/>
+  <!-- Baltos lauko juostos -->
+  <path d="M 134,257 Q 186,193 266,195 L 264,202 Q 204,207 167,259 Z" fill="#FFFFFF"/>
+  <path d="M 182,260 Q 214,218 260,211 L 257,219 Q 229,229 215,261 Z" fill="#FFFFFF"/>
 
-    <!-- Kabinos rėmas ir stiklas -->
-    <polygon points="56,55 113,55 106,94 56,94" fill="#E0F2FE" stroke="#1E293B" stroke-width="3"/>
-    <line x1="84" y1="55" x2="82" y2="94" stroke="#1E293B" stroke-width="2.5"/>
-
-    <!-- Variklio gaubtas -->
-    <path d="M 106 82 L 160 82 Q 170 82 170 92 L 170 124 L 106 124 Z" fill="url(#trGreen)"/>
-
-    <!-- Priekinės grotelės ir žibintas -->
-    <rect x="166" y="88" width="4" height="12" rx="2" fill="url(#rimGold)"/>
-    <line x1="140" y1="90" x2="164" y2="90" stroke="#14532D" stroke-width="2.5" stroke-linecap="round"/>
-    <line x1="135" y1="96" x2="164" y2="96" stroke="#14532D" stroke-width="2.5" stroke-linecap="round"/>
-    <line x1="130" y1="102" x2="164" y2="102" stroke="#14532D" stroke-width="2.5" stroke-linecap="round"/>
-
-    <!-- Galinis sparnas -->
-    <path d="M 40 122 A 38 38 0 0 1 106 102 L 106 122 Z" fill="#14532D"/>
-
-    <!-- Galinis didelis ratas -->
-    <circle cx="72" cy="120" r="34" fill="#0F172A"/>
-    <circle cx="72" cy="120" r="34" fill="none" stroke="#334155" stroke-width="5" stroke-dasharray="10 8"/>
-    <circle cx="72" cy="120" r="22" fill="url(#rimGold)"/>
-    <circle cx="72" cy="120" r="9" fill="#0F172A"/>
-    <circle cx="72" cy="120" r="4" fill="#94A3B8"/>
-
-    <!-- Priekinis mažas ratas -->
-    <circle cx="150" cy="129" r="23" fill="#0F172A"/>
-    <circle cx="150" cy="129" r="23" fill="none" stroke="#334155" stroke-width="4" stroke-dasharray="8 6"/>
-    <circle cx="150" cy="129" r="14" fill="url(#rimGold)"/>
-    <circle cx="150" cy="129" r="6" fill="#0F172A"/>
+  <!-- Traktoriaus tamsus foninis kontūras -->
+  <g fill="#052C1B" stroke="#052C1B" stroke-width="10" stroke-linejoin="round">
+    <path d="M 284,171 C 284,166 327,166 327,171 L 328,210 L 284,195 Z"/>
+    <path d="M 339,195 L 339,178 Q 339,174 345,172 L 347,176 Q 343,177 343,180 L 343,195 Z"/>
+    <path d="M 261,210 C 271,185 312,185 325,208 L 332,208 L 332,196 L 363,197 Q 371,197 371,206 L 371,217 Q 355,213 342,226 L 327,226 C 319,197 279,194 268,214 Z"/>
   </g>
+
+  <!-- Kabina ir vamzdis -->
+  <path d="M 284,171 C 284,166 327,166 327,171 L 325,174 L 286,174 Z" fill="#FFFFFF"/>
+  <path d="M 290,178 L 299,178 L 299,189 L 286,192 Z" fill="#FFFFFF"/>
+  <path d="M 304,178 L 323,178 L 328,208 L 304,193 Z" fill="#FFFFFF"/>
+  <path d="M 339,195 L 339,178 Q 339,174 345,172 L 347,176 Q 343,177 343,180 L 343,195 Z" fill="#FFFFFF"/>
+
+  <!-- Traktoriaus kėbulas -->
+  <path d="M 261,210 C 271,185 312,185 325,208 L 332,208 L 332,196 L 363,197 Q 371,197 371,206 L 371,217 Q 355,213 342,226 L 327,226 C 319,197 279,194 268,214 Z" fill="url(#tractorGrad)" stroke="#052C1B" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M 261,210 C 271,185 312,185 325,208 L 332,208 L 332,196 L 363,197 Q 371,197 371,206 L 371,217 Q 355,213 342,226 L 327,226 C 319,197 279,194 268,214 Z" fill="url(#tractorGrad)"/>
+
+  <!-- Grotelės -->
+  <rect x="348" y="204" width="14" height="3.2" fill="#052C1B"/>
+  <rect x="348" y="210" width="14" height="3.2" fill="#052C1B"/>
+
+  <!-- Galinis ratas su vektoriniais dantukais (be stroke-dasharray) -->
+  <circle cx="292" cy="227" r="27" fill="#052C1B"/>
+  <g fill="#FFFFFF">
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(0 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(36 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(72 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(108 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(144 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(180 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(216 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(252 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(288 292 227)"/>
+    <rect x="288.5" y="202.5" width="7" height="6" transform="rotate(324 292 227)"/>
+  </g>
+  <circle cx="292" cy="227" r="15.5" fill="#052C1B" stroke="#FFFFFF" stroke-width="8"/>
+
+  <!-- Priekinis ratas -->
+  <circle cx="358" cy="236" r="18" fill="#052C1B"/>
+  <circle cx="358" cy="236" r="11" fill="#052C1B" stroke="#FFFFFF" stroke-width="6.5"/>
+
+  <!-- Žalia linija po traktoriumi -->
+  <path d="M 232,270 Q 305,246 382,259 Q 307,253 232,270 Z" fill="url(#swooshGrad)"/>
+
+  <!-- Užrašas "Jurgis" (vektorinės kreivės) -->
+  <g fill="#FFFFFF" fill-rule="evenodd">
+    <!-- J -->
+    <path d="M 85,276 L 96,276 L 96,310 C 96,324 88,331 76,331 C 70,331 66,329 63,326 L 68,318 C 71,320 73,321 76,321 C 82,321 85,317 85,310 L 85,276 Z"/>
+    <!-- u -->
+    <path d="M 102,290 L 112,290 L 112,313 C 112,319 115,322 120,322 C 125,322 128,319 128,313 L 128,290 L 138,290 L 138,330 L 128,330 L 128,325 C 125,329 121,331 116,331 C 107,331 102,324 102,314 L 102,290 Z"/>
+    <!-- r -->
+    <path d="M 144,290 L 154,290 L 154,296 C 157,291 161,289 167,289 L 167,299 C 159,299 154,303 154,311 L 154,330 L 144,330 Z"/>
+    <!-- g -->
+    <path d="M 201,290 L 211,290 L 211,327 C 211,340 203,346 190,346 C 182,346 177,344 173,340 L 178,332 C 181,335 185,337 190,337 C 197,337 201,333 201,326 L 201,324 C 198,328 194,330 189,330 C 179,330 172,322 172,310 C 172,298 179,289 189,289 C 194,289 198,291 201,295 Z M 191.5,298.5 C 186,298.5 182,303 182,309.5 C 182,316 186,320.5 191.5,320.5 C 197,320.5 201,316 201,309.5 C 201,303 197,298.5 191.5,298.5 Z"/>
+    <!-- i -->
+    <path d="M 218,290 L 228,290 L 228,330 L 218,330 Z M 223,274 C 226,274 228.5,276.5 228.5,279.5 C 228.5,282.5 226,285 223,285 C 220,285 217.5,282.5 217.5,279.5 C 217.5,276.5 220,274 223,274 Z"/>
+    <!-- s -->
+    <path d="M 264,293 L 259,300 C 256,298 253,297 250,297 C 246,297 244,298.5 244,300.5 C 244,302.5 246,303.5 251,304.5 C 261,306.5 266,310.5 266,318 C 266,326 259,331 249,331 C 242,331 236,328.5 233,325 L 238,318 C 241,321 245,323 249.5,323 C 254,323 256.5,321 256.5,318.5 C 256.5,316 254.5,314.5 249,313.5 C 239.5,311.5 235,307.5 235,301 C 235,293.5 241.5,289 250.5,289 C 256.5,289 261,290.5 264,293 Z"/>
+  </g>
+
+  <!-- Užrašas "Agro" (vektorinės kreivės) -->
+  <g fill="#A2E32D" fill-rule="evenodd">
+    <!-- A -->
+    <path d="M 289.5,276 L 300.5,276 L 319,330 L 308,330 L 304,318 L 286,318 L 282,330 L 271,330 Z M 295,289 L 288.5,309 L 301.5,309 Z"/>
+    <!-- g -->
+    <path d="M 352,290 L 362,290 L 362,327 C 362,340 354,346 341,346 C 333,346 328,344 324,340 L 329,332 C 332,335 336,337 341,337 C 348,337 352,333 352,326 L 352,324 C 349,328 345,330 340,330 C 330,330 323,322 323,310 C 323,298 330,289 340,289 C 345,289 349,291 352,295 Z M 342.5,298.5 C 337,298.5 333,303 333,309.5 C 333,316 337,320.5 342.5,320.5 C 348,320.5 352,316 352,309.5 C 352,303 348,298.5 342.5,298.5 Z"/>
+    <!-- r -->
+    <path d="M 368,290 L 378,290 L 378,296 C 381,291 385,289 391,289 L 391,299 C 383,299 378,303 378,311 L 378,330 L 368,330 Z"/>
+    <!-- o -->
+    <path d="M 416,289 C 427,289 436,298.4 436,310 C 436,321.6 427,331 416,331 C 405,331 396,321.6 396,310 C 396,298.4 405,289 416,289 Z M 416,298.5 C 410.5,298.5 406,303.7 406,310 C 406,316.3 410.5,321.5 416,321.5 C 421.5,321.5 426,316.3 426,310 C 426,303.7 421.5,298.5 416,298.5 Z"/>
+  </g>
+
+  <!-- Apatinė žalia linija -->
+  <path d="M 94,370 Q 250,342 406,370 Q 250,352 94,370 Z" fill="url(#swooshGrad)"/>
 </svg>
