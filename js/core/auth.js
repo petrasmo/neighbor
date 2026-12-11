@@ -3,6 +3,10 @@ import { auth, db } from './firebase.js';
 import { showDialog, showBottomToast } from './ui.js';
 
 export function loginWithGoogle() {
+    if (window.JurgisAndroidBridge?.requestNativeLogin) {
+        window.JurgisAndroidBridge.requestNativeLogin();
+        return;
+    }
     const provider = new firebase.auth.GoogleAuthProvider();
     auth.signInWithPopup(provider)
         .then(() => {
@@ -17,9 +21,34 @@ export function loginWithGoogle() {
         });
 }
 
+export async function jurgisAutoSignIn(customToken) {
+    if (!customToken) return;
+    try {
+        if (auth.currentUser) return;
+        await auth.signInWithCustomToken(customToken);
+        closeAuthModal();
+        showBottomToast("Prisijungta prie JurgisAgro paskyros! 🚜");
+    } catch (error) {
+        console.error("AutoSignIn klaida:", error);
+    }
+}
+
+window.jurgisAutoSignIn = jurgisAutoSignIn;
+
+setTimeout(() => {
+    const pending = window.__JURGIS_APP_TOKEN__ || window.JurgisAndroidBridge?.getPendingCustomToken?.();
+    if (pending) {
+        jurgisAutoSignIn(pending);
+    }
+}, 50);
+
 export function logoutUser() {
     auth.signOut().then(() => {
-        location.reload();
+        if (window.JurgisAndroidBridge?.onWebLogout) {
+            window.JurgisAndroidBridge.onWebLogout();
+        } else {
+            location.reload();
+        }
     });
 }
 

@@ -8,6 +8,8 @@ let navLinesLayer = null;
 let navBoundaryRecLayer = null;
 let navFieldBounds = null;
 let navWatchId = null;
+let isNativeRtkActive = false;
+let lastNativeGpsMs = 0;
 let navDemoTimer = null;
 let animFrameId = null;
 let wakeLockRef = null;
@@ -2241,15 +2243,52 @@ function startDemoDrive() {
     }, 55);
 }
 
+window.onJurgisNativeGps = (lat, lng, acc, spdKmh, headingDeg, fixLabel) => {
+    if (!isNativeRtkActive) return;
+    const numLat = Number(lat);
+    const numLng = Number(lng);
+    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return;
+
+    lastNativeGpsMs = Date.now();
+    const numAcc = Number(acc || 1.5);
+    const numSpd = Number(spdKmh || 0);
+    const numHead = (headingDeg !== null && headingDeg !== undefined) ? Number(headingDeg) : null;
+
+    navState.gpsAccuracyM = numAcc;
+    if (numAcc <= 0.15 && navState.mode !== 'rtk') {
+        navState.mode = 'rtk';
+        updateModeButtonsUi();
+    }
+
+    const badge = document.getElementById('nav-hud-gps-badge');
+    if (badge) {
+        if (numAcc <= 0.05) {
+            badge.textContent = `🟢 USB RTK FIX • ±${Math.max(1, Math.round(numAcc * 100))} cm (10 Hz)`;
+            badge.style.color = '#4ADE80';
+        } else if (numAcc <= 0.5) {
+            badge.textContent = `🟡 USB RTK FLOAT • ±${Math.round(numAcc * 100)} cm`;
+            badge.style.color = '#FBBF24';
+        } else {
+            badge.textContent = `🔌 USB GPS (${fixLabel || '3D'}) • ±${numAcc.toFixed(1)} m`;
+            badge.style.color = '#38BDF8';
+        }
+    }
+
+    processTractorPosition(numLat, numLng, numSpd, null, numHead);
+};
+
 function startRealPhoneGps() {
     stopGpsAndDemoOnly();
-    if (!navigator.geolocation) {
+    const hasNativeBridge = !!(window.JurgisAndroidBridge && typeof window.JurgisAndroidBridge.startRtkUsb === 'function');
+    if (!navigator.geolocation && !hasNativeBridge) {
         showBottomToast("Jūsų įrenginys nepalaiko GPS!", "error");
         return;
     }
 
     navState.isDemoRunning = false;
     navState.isDemoPaused = false;
+    isNativeRtkActive = true;
+    lastNativeGpsMs = 0;
     navState.lastPaintPt = null;
     navState.lastPaintXY = null;
     navState.prevX = null;
@@ -2265,46 +2304,59 @@ function startRealPhoneGps() {
     const badge = document.getElementById('nav-hud-gps-badge');
     if (btnLbl) btnLbl.textContent = "▶️ Demo";
     if (badge) {
-        badge.textContent = "📡 Laukiama GPS...";
+        badge.textContent = hasNativeBridge ? "🔌 Laukiama USB RTK / GPS..." : "📡 Laukiama GPS...";
         badge.style.color = '#38BDF8';
     }
 
-    navWatchId = navigator.geolocation.watchPosition(
-        (pos) => {
-            const acc = Number(pos.coords.accuracy || 2.0);
-            const spdKmh = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
-            const heading = pos.coords.heading;
+    if (hasNativeBridge) {
+        try {
+            window.JurgisAndroidBridge.startRtkUsb();
+        } catch (e) {}
+    }
 
-            navState.gpsAccuracyM = acc;
+    if (navigator.geolocation) {
+        navWatchId = navigator.geolocation.watchPosition(
+            (pos) => {
+                if (Date.now() - lastNativeGpsMs < 2000) return;
 
-            if (acc <= 0.15 && navState.mode !== 'rtk') {
-                navState.mode = 'rtk';
-                updateModeButtonsUi();
-            }
+                const acc = Number(pos.coords.accuracy || 2.0);
+                const spdKmh = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
+                const heading = pos.coords.heading;
 
-            if (badge) {
-                if (acc <= 0.05) {
-                    badge.textContent = `🟢 RTK FIX • ±${Math.max(1, Math.round(acc * 100))} cm (10 Hz)`;
-                    badge.style.color = '#4ADE80';
-                } else if (acc <= 0.5) {
-                    badge.textContent = `🟡 RTK FLOAT • ±${Math.round(acc * 100)} cm`;
-                    badge.style.color = '#FBBF24';
-                } else {
-                    badge.textContent = `📡 Gyvas GPS • ±${acc.toFixed(1)} m`;
-                    badge.style.color = '#38BDF8';
+                navState.gpsAccuracyM = acc;
+
+                if (acc <= 0.15 && navState.mode !== 'rtk') {
+                    navState.mode = 'rtk';
+                    updateModeButtonsUi();
                 }
-            }
 
-            processTractorPosition(pos.coords.latitude, pos.coords.longitude, spdKmh, null, heading);
-        },
-        () => {
-            showBottomToast("Nepavyko gauti GPS signalo. Patikrinkite leidimus.", "warning");
-        },
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
-    );
+                if (badge) {
+                    if (acc <= 0.05) {
+                        badge.textContent = `🟢 RTK FIX • ±${Math.max(1, Math.round(acc * 100))} cm (10 Hz)`;
+                        badge.style.color = '#4ADE80';
+                    } else if (acc <= 0.5) {
+                        badge.textContent = `🟡 RTK FLOAT • ±${Math.round(acc * 100)} cm`;
+                        badge.style.color = '#FBBF24';
+                    } else {
+                        badge.textContent = `📡 Gyvas GPS • ±${acc.toFixed(1)} m`;
+                        badge.style.color = '#38BDF8';
+                    }
+                }
+
+                processTractorPosition(pos.coords.latitude, pos.coords.longitude, spdKmh, null, heading);
+            },
+            () => {
+                if (!hasNativeBridge) {
+                    showBottomToast("Nepavyko gauti GPS signalo. Patikrinkite leidimus.", "warning");
+                }
+            },
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+        );
+    }
 }
 
 function stopGpsAndDemoOnly() {
+    isNativeRtkActive = false;
     if (navDemoTimer) {
         clearInterval(navDemoTimer);
         navDemoTimer = null;

@@ -1339,3 +1339,22 @@ exports.askRelayAiAssistant = onRequest({ cors: true, invoker: "public" }, async
     res.status(500).json({ error: err.message });
   }
 });
+
+// ========================================================
+// 📱 27. VIENO PRISIJUNGIMO TILTAS IŠ ANDROID Į WEBVIEW
+// ========================================================
+exports.createWebCustomToken = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    const idToken = body?.idToken || (req.headers.authorization || "").replace("Bearer ", "").trim();
+    if (!idToken) {
+      return res.status(400).json({ error: "Trūksta idToken" });
+    }
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    const customToken = await admin.auth().createCustomToken(decoded.uid);
+    return res.json({ success: true, customToken, uid: decoded.uid });
+  } catch (err) {
+    console.error("createWebCustomToken klaida:", err);
+    return res.status(500).json({ error: err.message });
+  }
+});
