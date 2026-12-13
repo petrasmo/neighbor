@@ -111,7 +111,7 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                                 <span class="cat-arrow notranslate text-[10px] transform transition-transform duration-200 ${isTechnikaActive ? 'rotate-180' : ''}" translate="no">▼</span>
                             </div>
                             <div class="sidebar-cat-body space-y-1 ${isTechnikaActive ? '' : 'hidden'}">
-                                <button class="nav-tab-btn admin-only-nav hidden w-full text-left px-3 py-2 rounded-lg font-semibold transition flex items-center gap-2.5 cursor-pointer ${activeTab === 14 ? 'bg-tractorPrimary text-white shadow' : 'text-slate-300 hover:text-white hover:bg-tractorCard'}" ${getNavClickAction(14)}>
+                                <button class="nav-tab-btn w-full text-left px-3 py-2 rounded-lg font-semibold transition flex items-center gap-2.5 cursor-pointer ${activeTab === 14 ? 'bg-tractorPrimary text-white shadow' : 'text-slate-300 hover:text-white hover:bg-tractorCard'}" ${getNavClickAction(14)}>
                                     <span class="notranslate" translate="no">🦌</span> <span>Savaeigė technika</span>
                                 </button>
                                 <button class="nav-tab-btn w-full text-left px-3 py-2 rounded-lg font-semibold transition flex items-center gap-2.5 cursor-pointer ${activeTab === 13 ? 'bg-tractorPrimary text-white shadow' : 'text-slate-300 hover:text-white hover:bg-tractorCard'}" ${getNavClickAction(13)}>
@@ -146,6 +146,13 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                         <div class="space-y-1">
                             <button class="nav-tab-btn w-full text-left px-3.5 py-2.5 rounded-xl font-semibold transition flex items-center gap-3 cursor-pointer ${activeTab === 9 ? 'bg-tractorPrimary text-white shadow' : 'text-slate-300 hover:text-white hover:bg-tractorCard'}" ${getNavClickAction(9)}>
                                 <span class="text-base notranslate" translate="no">⚙️</span> <span>Nustatymai</span>
+                            </button>
+                        </div>
+
+                        <!-- 7. 👑 TIK ADMINUI -->
+                        <div class="space-y-1">
+                            <button class="nav-tab-btn admin-only-nav hidden w-full text-left px-3.5 py-2.5 rounded-xl font-bold transition flex items-center gap-3 cursor-pointer ${activeTab === 15 ? 'bg-amber-500 text-slate-950 shadow' : 'text-amber-500 hover:bg-tractorCard'}" ${getNavClickAction(15)}>
+                                <span class="text-base notranslate" translate="no">👑</span> <span>Admin: Įranga ir Licencijos</span>
                             </button>
                         </div>
 
@@ -337,7 +344,7 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                         <button id="btn-close-technika-sheet" class="text-slate-400 hover:text-white text-xl font-bold cursor-pointer notranslate" translate="no">✕</button>
                     </div>
                     <div class="grid grid-cols-1 gap-2.5 text-xs">
-                        <button class="nav-tab-btn admin-only-nav hidden text-left p-3.5 rounded-xl bg-tractorBg hover:bg-tractorPrimary/20 border border-tractorBorder flex items-center gap-3 font-bold text-white transition cursor-pointer ${activeTab === 14 ? 'border-tractorPrimary bg-tractorPrimary/20 text-green-400' : ''}" ${getNavClickAction(14)}>
+                        <button class="nav-tab-btn text-left p-3.5 rounded-xl bg-tractorBg hover:bg-tractorPrimary/20 border border-tractorBorder flex items-center gap-3 font-bold text-white transition cursor-pointer ${activeTab === 14 ? 'border-tractorPrimary bg-tractorPrimary/20 text-green-400' : ''}" ${getNavClickAction(14)}>
                             <span class="text-base notranslate" translate="no">🦌</span> <span>Savaeigė technika</span>
                         </button>
                         <button class="nav-tab-btn text-left p-3.5 rounded-xl bg-tractorBg hover:bg-tractorPrimary/20 border border-tractorBorder flex items-center gap-3 font-bold text-white transition cursor-pointer ${activeTab === 13 ? 'border-tractorPrimary bg-tractorPrimary/20 text-green-400' : ''}" ${getNavClickAction(13)}>

@@ -71,6 +71,11 @@ const axios = require("axios");
 const { checkAndRegisterSatellitePass } = require("./satellitePassSync");
 const { askRelayAiAssistant } = require("./relayAiAssistant");
 
+const {
+  getAdminAllGpsDevices,
+  updateAdminGpsLicense,
+} = require("./traktoriai/jurgisGpsSync");
+
 // 🔄 BENDRAS VISŲ DUOMENŲ ATNAUJINIMAS IR PRANEŠIMŲ TIKRINIMAS
 async function syncAllAgroData(isManual = false) {
   console.log("🚀 Vykdomas Agro-duomenų atnaujinimas ir pranešimų tikrinimas...");
@@ -1356,5 +1361,25 @@ exports.createWebCustomToken = onRequest({ cors: true, invoker: "public" }, asyn
   } catch (err) {
     console.error("createWebCustomToken klaida:", err);
     return res.status(500).json({ error: err.message });
+  }
+});
+
+exports.getAdminGpsDevices = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const userId = req.query.userId || req.body?.userId;
+    const devices = await getAdminAllGpsDevices(db, userId);
+    res.json({ success: true, devices });
+  } catch (err) {
+    res.status(403).json({ success: false, error: err.message });
+  }
+});
+
+exports.updateAdminGpsLicense = onRequest({ cors: true, invoker: "public" }, async (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    const out = await updateAdminGpsLicense(db, admin, body);
+    res.json({ success: true, ...out });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });

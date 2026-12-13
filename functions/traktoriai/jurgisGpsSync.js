@@ -10,9 +10,6 @@ const OPERATOR_APN_MAP = {
   bite: "banga",
 };
 
-/**
- * Grąžina griežtą YYYY-MM-DD datos formatą Lietuvos laiko juostoje (Europe/Vilnius)
- */
 function formatVilniusYMD(msOrDate = Date.now()) {
   const d = new Date(msOrDate);
   if (isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
@@ -26,6 +23,23 @@ function formatVilniusYMD(msOrDate = Date.now()) {
   const m = parts.find((p) => p.type === "month")?.value || "01";
   const day = parts.find((p) => p.type === "day")?.value || "01";
   return `${y}-${m}-${day}`;
+}
+
+function addDaysYMD(ymdStr, daysToAdd) {
+  const base = new Date(`${ymdStr}T12:00:00Z`);
+  if (isNaN(base.getTime())) return formatVilniusYMD(Date.now() + daysToAdd * 86400000);
+  base.setUTCDate(base.getUTCDate() + Number(daysToAdd || 0));
+  return base.toISOString().slice(0, 10);
+}
+
+async function verifyIsAdmin(db, userId) {
+  if (!userId) throw new Error("Trūksta userId.");
+  const adminDoc = await db.collection("users").doc(userId).get();
+  const aData = adminDoc.exists ? adminDoc.data() : {};
+  if (aData.role !== "admin" && aData.email !== "petrasmo@gmail.com") {
+    throw new Error("Prieiga tik administratoriams.");
+  }
+  return true;
 }
 
 function normalizeLtPhone(raw) {
@@ -46,7 +60,6 @@ function buildTeltonikaSmsCommands({ simOperator = "jurgisagro_1nce", wiringMode
       ? "101:1;50000:2;50170:2"
       : "101:4;104:12800;105:12600;50170:2";
 
-  // 1NCE 10-ies metų taupus režimas (stovint kas 10 min, važiuojant kas 15 s) vs įprastas (30s / 5s)
   const timingParams =
     simOperator === "jurgisagro_1nce"
       ? "10000:600;10005:600;10050:15;10055:15"
@@ -139,15 +152,9 @@ async function cleanupOldTracksInStorage(bucket, imei, nowMs) {
 }
 
 async function getAdminGpsUsersList(db, adminUserId, searchQuery = "") {
-  if (!adminUserId) throw new Error("Trūksta adminUserId.");
+  await verifyIsAdmin(db, adminUserId);
   const q = String(searchQuery || "").trim().toLowerCase();
   if (q.length < 3) return [];
-
-  const adminDoc = await db.collection("users").doc(adminUserId).get();
-  const aData = adminDoc.exists ? adminDoc.data() : {};
-  if (aData.role !== "admin" && aData.email !== "petrasmo@gmail.com") {
-    throw new Error("Prieiga tik administratoriams.");
-  }
 
   const snap = await db.collection("users").get();
   const list = [];
@@ -170,11 +177,153 @@ async function getAdminGpsUsersList(db, adminUserId, searchQuery = "") {
   return list.slice(0, 15);
 }
 
+async function getAdminAllGpsDevices(db, adminUserId) {
+  await verifyIsAdmin(db, adminUserId);
+
+  const snap = await db
+    .collection("user_smart_devices")
+    .where("type", "==", "jurgis_tractor")
+    .get();
+
+  const missingOwnerUids = new Set();
+  const rawList = [];
+
+  snap.forEach((doc) => {
+    const d = doc.data();
+    rawList.push({ ...d, id: d.id || doc.id });
+    if (!d.ownerEmail && d.userId) missingOwnerUids.add(d.userId);
+  });
+
+  const usersMap = {};
+  if (missingOwnerUids.size > 0) {
+    await Promise.all(
+      Array.from(missingOwnerUids).map(async (uid) => {
+        try {
+          const uDoc = await db.collection("users").doc(uid).get();
+          if (uDoc.exists) usersMap[uid] = uDoc.data();
+        } catch (e) {}
+      })
+    );
+  }
+
+  const devices = rawList.map((d) => {
+    const uFallback = usersMap[d.userId] || {};
+    const cmds = buildTeltonikaSmsCommands({
+      simOperator: d.simOperator || "jurgisagro_1nce",
+      wiringMode: d.wiringMode || "2wire",
+    });
+    const cleanPhone = normalizeLtPhone(d.simPhone);
+
+    return {
+      id: d.id,
+      userId: d.userId,
+      ownerEmail: d.ownerEmail || uFallback.email || "",
+      ownerName: d.ownerName || uFallback.name || "Ūkininkas",
+      ownerPhone: d.ownerPhone || uFallback.phone || "",
+      packageType: d.packageType === "track_rtk" ? "track_rtk" : "track",
+      rtkChipId: d.rtkChipId || null,
+      imei: d.imei || "",
+      name: d.name || "Traktorius",
+      model: d.model || "",
+      category: d.category || "Tractor",
+      wiringMode: d.wiringMode || "2wire",
+      simOperator: d.simOperator || "jurgisagro_1nce",
+      simPhoneFormatted: cleanPhone ? `+${cleanPhone}` : "",
+      smsCommand: cmds.smsCommand,
+      resetCommand: cmds.resetCommand,
+      deliveryConfirmed: d.deliveryConfirmed !== false,
+      licenseStatus: d.licenseStatus || (d.deliveryConfirmed === false ? "pending_delivery" : "active"),
+      shippedAt: d.shippedAt || null,
+      activatedAt: d.activatedAt || null,
+      licenseValidUntil: d.licenseValidUntil || null,
+      adminNote: d.adminNote || "",
+      updatedAtSec: d.updatedAt?.seconds || 0,
+    };
+  });
+
+  devices.sort((a, b) => (b.updatedAtSec || 0) - (a.updatedAtSec || 0));
+  return devices;
+}
+
+async function updateAdminGpsLicense(db, admin, body) {
+  const { userId, docId, action, packageType, rtkChipId, licenseValidUntil, adminNote, simPhone, simOperator } = body || {};
+  await verifyIsAdmin(db, userId);
+  if (!docId || !action) throw new Error("Trūksta docId arba action.");
+
+  const ref = db.collection("user_smart_devices").doc(docId);
+  const doc = await ref.get();
+  if (!doc.exists) throw new Error("Komplektas nerastas.");
+
+  const cur = doc.data();
+  const todayStr = formatVilniusYMD(Date.now());
+
+  if (action === "delete") {
+    await ref.delete();
+    return { deleted: true };
+  }
+
+  if (action === "extend_1y") {
+    const baseDate = cur.licenseValidUntil && cur.licenseValidUntil > todayStr ? cur.licenseValidUntil : todayStr;
+    const newValidUntil = addDaysYMD(baseDate, 365);
+    await ref.update({
+      deliveryConfirmed: true,
+      licenseStatus: "active",
+      activatedAt: cur.activatedAt || todayStr,
+      licenseValidUntil: newValidUntil,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { extended: true, licenseValidUntil: newValidUntil };
+  }
+
+  if (action === "toggle_suspend") {
+    const nextStatus = cur.licenseStatus === "suspended" ? "active" : "suspended";
+    await ref.update({
+      licenseStatus: nextStatus,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { licenseStatus: nextStatus };
+  }
+
+  if (action === "edit") {
+    const updatePayload = {
+      packageType: packageType === "track_rtk" ? "track_rtk" : "track",
+      rtkChipId: rtkChipId ? String(rtkChipId).trim().toUpperCase() : null,
+      adminNote: String(adminNote || "").trim(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (simPhone !== undefined) {
+      const cleanPhone = normalizeLtPhone(simPhone);
+      updatePayload.simPhone = cleanPhone || null;
+    }
+    if (simOperator) {
+      updatePayload.simOperator = simOperator;
+    }
+    if (licenseValidUntil !== undefined) {
+      updatePayload.licenseValidUntil = licenseValidUntil || null;
+      if (licenseValidUntil && cur.licenseStatus === "pending_delivery") {
+        updatePayload.deliveryConfirmed = true;
+        updatePayload.licenseStatus = "active";
+        updatePayload.activatedAt = cur.activatedAt || todayStr;
+      }
+    }
+    await ref.update(updatePayload);
+    return { updated: true };
+  }
+
+  throw new Error("Nežinomas veiksmas: " + action);
+}
+
 async function registerJurgisGpsTracker(db, admin, body) {
   const {
     userId,
     targetUserId,
     assignedByAdmin = false,
+    ownerEmail = "",
+    ownerName = "",
+    ownerPhone = "",
+    packageType = "track",
+    rtkChipId = null,
+    adminNote = "",
     name,
     model,
     category,
@@ -191,31 +340,39 @@ async function registerJurgisGpsTracker(db, admin, body) {
   }
 
   if (assignedByAdmin) {
-    const adminDoc = await db.collection("users").doc(userId).get();
-    const aData = adminDoc.exists ? adminDoc.data() : {};
-    if (aData.role !== "admin" && aData.email !== "petrasmo@gmail.com") {
-      throw new Error("Priskirti trekerius kitiems ūkininkams gali tik administratorius.");
-    }
+    await verifyIsAdmin(db, userId);
   }
 
   const cleanImei = String(imei).trim().replace(/[^a-zA-Z0-9_-]/g, "");
   const cleanPhone = normalizeLtPhone(simPhone);
+  const cleanRtkId = rtkChipId ? String(rtkChipId).trim().toUpperCase().replace(/[^A-Z0-9]/g, "") : null;
   const docId = `jurgisgps_${cleanImei}`;
   const isComb = category === "combine";
+  const todayStr = formatVilniusYMD(Date.now());
 
   const payload = {
     id: docId,
     userId: ownerUid,
+    ownerEmail: String(ownerEmail || "").trim(),
+    ownerName: String(ownerName || "").trim(),
+    ownerPhone: String(ownerPhone || "").trim(),
     type: "jurgis_tractor",
     brand: "jurgis_gps",
+    packageType: packageType === "track_rtk" ? "track_rtk" : "track",
+    rtkChipId: cleanRtkId,
     imei: cleanImei,
     assignedByAdmin: !!assignedByAdmin,
     deliveryConfirmed: assignedByAdmin ? false : true,
+    licenseStatus: assignedByAdmin ? "pending_delivery" : "active",
+    shippedAt: todayStr,
+    activatedAt: assignedByAdmin ? null : todayStr,
+    licenseValidUntil: assignedByAdmin ? null : addDaysYMD(todayStr, 365),
+    adminNote: String(adminNote || "").trim(),
     wiringMode,
     simPhone: cleanPhone || null,
     simOperator,
     name: String(name).trim(),
-    model: String(model || (isComb ? "Javų kombainas" : "Belarus MTZ-82.1 (82 AG)")).trim(),
+    model: String(model || (isComb ? "Javų kombainas" : "Traktorius")).trim(),
     category: isComb ? "Combine" : "Tractor",
     icon: isComb ? "🌾" : "🚜",
     telemetry: {
@@ -251,12 +408,20 @@ async function confirmJurgisGpsDelivery(db, admin, userId, docId) {
   if (!doc.exists || doc.data().userId !== userId) {
     throw new Error("Trekeris nerastas arba nepriklauso šiai paskyrai.");
   }
+
+  const cur = doc.data();
+  const todayStr = formatVilniusYMD(Date.now());
+  const validUntil = cur.licenseValidUntil || addDaysYMD(todayStr, 365);
+
   await ref.update({
     deliveryConfirmed: true,
+    licenseStatus: "active",
+    activatedAt: cur.activatedAt || todayStr,
+    licenseValidUntil: validUntil,
     confirmedAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
-  return { confirmed: true };
+  return { confirmed: true, activatedAt: todayStr, licenseValidUntil: validUntil };
 }
 
 async function deleteJurgisGpsTracker(db, userId, docId) {
@@ -401,13 +566,17 @@ async function getUserJurgisGpsMachines(db, userId) {
       id: d.id,
       imei: d.imei,
       isJurgisGps: true,
+      packageType: d.packageType === "track_rtk" ? "track_rtk" : "track",
+      rtkChipId: d.rtkChipId || null,
+      licenseStatus: d.licenseStatus || (d.deliveryConfirmed === false ? "pending_delivery" : "active"),
+      licenseValidUntil: d.licenseValidUntil || null,
       assignedByAdmin: !!d.assignedByAdmin,
       deliveryConfirmed: d.deliveryConfirmed !== false,
       wiringMode: d.wiringMode || "2wire",
-      name: d.name || "Belarus MTZ",
+      name: d.name || "Traktorius",
       vin: `IMEI: ${d.imei}`,
       make: "JurgisAgro GPS",
-      model: d.model || "Belarus MTZ-82.1",
+      model: d.model || "Traktorius",
       category: d.category || "Tractor",
       isConnected: true,
       isWorking: !!tel.isWorking,
@@ -422,10 +591,6 @@ async function getUserJurgisGpsMachines(db, userId) {
   return list;
 }
 
-/**
- * Grąžina traktoriaus pasirinkto mėnesio (arba dienos YYYY-MM-DD) GPS istoriją iš Cloud Storage
- * su automatiniu Firestore trail atsarginiu variantu (fallback)
- */
 async function getJurgisGpsTrackHistory(admin, imei, monthStr = null, dateStr = null) {
   if (!imei) throw new Error("Trūksta IMEI kodo.");
   const cleanImei = String(imei).trim().replace(/[^a-zA-Z0-9_-]/g, "");
@@ -463,7 +628,6 @@ async function getJurgisGpsTrackHistory(admin, imei, monthStr = null, dateStr = 
 
   const daysSummary = monthData.daysSummary || {};
 
-  // Atsarginis šaltinis: jei Storage faile už tą dieną taškų nerasta, patikriname gyvą Firestore trail masyvą
   if (filteredPoints.length === 0) {
     try {
       const devDoc = await admin.firestore().collection("user_smart_devices").doc(`jurgisgps_${cleanImei}`).get();
@@ -507,12 +671,14 @@ async function getJurgisGpsTrackHistory(admin, imei, monthStr = null, dateStr = 
     selectedDate: targetDate,
     availableDays: Object.keys(daysSummary).sort().reverse(),
     daysSummary,
-    points: filteredPoints, // Formatas: [[unixSec, lat, lng, speedKmh], ...]
+    points: filteredPoints,
   };
 }
 
 module.exports = {
   getAdminGpsUsersList,
+  getAdminAllGpsDevices,
+  updateAdminGpsLicense,
   registerJurgisGpsTracker,
   confirmJurgisGpsDelivery,
   deleteJurgisGpsTracker,

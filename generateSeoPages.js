@@ -335,6 +335,21 @@ const SEO_PAGES = [
     }
   },
   {
+    slug: "traktoriai",
+    priority: "0.9",
+    freq: "daily",
+    lt: {
+      title: "Savaeigė Technika, GPS Telemetrija ir Darbo Užduotys | JurgisAgro",
+      h1: "🛰️ Savaeigė Technika: Traktorių GPS Telemetrija ir Darbo Užduočių Centras",
+      desc: "Ūkio traktorių ir kombainų GPS telemetrija (John Deere JDLink, CLAAS Connect, Teltonika 4G GPS), AutoTrac vagų planavimas ir VRA užduočių siuntimas į kabiną."
+    },
+    en: {
+      title: "Farm Machinery GPS Telemetry, AutoTrac & Work Orders | JurgisAgro",
+      h1: "🛰️ Self-Propelled Machinery: Live Tractor GPS Telemetry & Work Orders",
+      desc: "Connect John Deere Operations Center, CLAAS Connect, or universal Teltonika 4G GPS trackers. Monitor live tractor location, speed, battery, engine hours, plan AB lines, and send VRA tasks."
+    }
+  },
+  {
     slug: "sos-pagalba",
     priority: "0.8",
     freq: "daily",
@@ -398,7 +413,7 @@ fs.writeFileSync(path.join(EN_DIR, "index.html"), enHomeHtml, "utf-8");
 let ltCount = 0;
 let enCount = 1; // /en/index.html
 
-// 2. Generuojame visus 22 LT ir 22 EN puslapius
+// 2. Generuojame visus 23 LT ir 23 EN puslapius
 for (const page of SEO_PAGES) {
   const ltUrl = `https://jurgisagro.com/${page.slug}`;
   const enUrl = `https://jurgisagro.com/en/${page.slug}`;

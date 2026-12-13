@@ -69,7 +69,7 @@ export function switchTab(tabIndex, preserveCalcSlug = false) {
 
     let targetView = document.getElementById('view-tab-calculators');
     if (tabIndex === 1) targetView = document.getElementById('view-tab-weather');
-    else if ((tabIndex >= 2 && tabIndex <= 5) || tabIndex === 13 || tabIndex === 14) targetView = document.getElementById('view-tab-fields');
+    else if ((tabIndex >= 2 && tabIndex <= 5) || tabIndex === 13 || tabIndex === 14 || tabIndex === 15) targetView = document.getElementById('view-tab-fields');
     else if (tabIndex === 6) targetView = document.getElementById('view-tab-reports');
     else if (tabIndex === 7) targetView = document.getElementById('view-tab-feed');
     else if (tabIndex === 8) targetView = document.getElementById('view-tab-garage');
@@ -196,6 +196,11 @@ export function switchTab(tabIndex, preserveCalcSlug = false) {
             title: "Savaeigė technika (John Deere Cloud / JDLink) | JurgisAgro",
             desc: "Ūkio savaeigės technikos telemetrija, belaidis VRA užduočių siuntimas į kabiną ir darbų sinchronizavimas.",
             url: "https://jurgisagro.com/traktoriai"
+        },
+        15: {
+            title: "Admin: Įranga ir Licencijos | JurgisAgro",
+            desc: "JurgisAgro Track ir Track RTK įrangos bei licencijų valdymas.",
+            url: "https://jurgisagro.com/admin-iranga"
         }
     };
 

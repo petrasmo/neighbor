@@ -36,6 +36,7 @@ import { renderFertilizerBarometer } from './skaiciuokles/fertilizerBarometer.js
 import { initCropLeagueTab } from './bendruomene/cropLeague.js';
 import { initEventsTab } from './bendruomene/events.js';
 import { initTractorsTab } from './ukis/traktoriai/tractorsTab.js';
+import { initAdminHardwareTab } from './admin/adminHardwareTab.js';
 
 let currentUser = null;
 let userData = null;
@@ -107,7 +108,6 @@ function formatCleanCtHub(val) {
 document.addEventListener('DOMContentLoaded', () => {
     let requestedTab = getRequestedTabFromUrl();
 
-   
     renderGlobalSidebar('index', requestedTab);
     initThemeToggle();
     initLanguageEngine();
@@ -120,19 +120,19 @@ document.addEventListener('DOMContentLoaded', () => {
             const tabIdx = parseInt(btn.getAttribute('data-tab'));
             const isAdmin = currentUser && (userData?.role === 'admin' || currentUser.email === 'petrasmo@gmail.com');
 
-            if (tabIdx === 14 && !isAdmin) {
+            if (tabIdx === 15 && !isAdmin) {
                 showDialog(
                     "Prieiga ribojama",
-                    "Skiltis „Savaeigė technika“ šiuo metu yra testuojama ir pasiekiama tik administratoriams.",
+                    "Skiltis „Admin: Įranga ir Licencijos“ skirta tik administratoriams.",
                     "🔒"
                 );
                 return;
             }
 
-            if (!currentUser && ((tabIdx >= 2 && tabIdx <= 6) || tabIdx === 10 || tabIdx === 13 || tabIdx === 14 || tabIdx === 8 || tabIdx === 9)) {
+            if (!currentUser && ((tabIdx >= 2 && tabIdx <= 6) || tabIdx === 10 || tabIdx === 13 || tabIdx === 14 || tabIdx === 15 || tabIdx === 8 || tabIdx === 9)) {
                 showDialog(
                     "Reikalingas prisijungimas",
-                    "Norėdami valdyti išmaniuosius įrenginius, laukus, sėjomainą, tręšimą, ataskaitas ar nustatymus, prisijunkite prie savo ūkio paskyros.",
+                    "Norėdami valdyti išmaniuosius įrenginius, savaeigę techniką, laukus, sėjomainą, tręšimą, ataskaitas ar nustatymus, prisijunkite prie savo ūkio paskyros.",
                     "🔒",
                     () => openAuthModal('login'),
                     true
@@ -149,8 +149,10 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (tabIdx === 13) {
                 initSmartDevicesTab(currentUser, userData);
             } else if (tabIdx === 14) {
-                initTractorsTab(currentUser, userData); 
-            }else if (tabIdx === 2) {
+                initTractorsTab(currentUser, userData);
+            } else if (tabIdx === 15) {
+                initAdminHardwareTab(currentUser, userData);
+            } else if (tabIdx === 2) {
                 initFieldsManager(currentUser, userData);
                 setTimeout(() => refreshFieldsMap(), 150);
             } else if (tabIdx === 10) {
@@ -335,9 +337,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     console.warn("Offline arba tinklo klaida nuskaitant vartotoją:", dbErr);
                     userData = { userId: user.uid, name: user.displayName || "Ūkininkas", email: user.email || "", isSetupComplete: true };
                 }
-				
+
                 autoRegisterFcmToken(currentUser, userData);
-				
+
                 if (sidebarAuthBox) {
                     sidebarAuthBox.innerHTML = `
                         <p class="text-[10px] text-slate-500 uppercase font-bold tracking-wider">Prisijungta kaip:</p>
@@ -367,13 +369,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 initWeatherTab(currentUser, userData);
 
                 const isAdmin = (userData?.role === 'admin') || (user.email === 'petrasmo@gmail.com');
-                
+
                 document.querySelectorAll('.admin-only-nav').forEach(el => {
                     if (isAdmin) el.classList.remove('hidden');
                     else el.classList.add('hidden');
                 });
-
-
 
                 const hasValidGarage = userData && userData.isSetupComplete && userData.garageLat && userData.garageLon && userData.garageLat !== 0;
 
@@ -388,7 +388,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         );
                     }, 200);
                 } else {
-                    if (requestedTab === 14 && !isAdmin) {
+                    if (requestedTab === 15 && !isAdmin) {
                         requestedTab = 0;
                     }
                     switchTab(requestedTab, true);
@@ -403,12 +403,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     else if (requestedTab === 1) initWeatherTab(currentUser, userData);
                     else if (requestedTab === 6) initReportsTab(cachedFieldsList, userData);
                     else if (requestedTab === 14) initTractorsTab(currentUser, userData);
+                    else if (requestedTab === 15) initAdminHardwareTab(currentUser, userData);
                 }
 
             } else {
                 currentUser = null;
                 userData = null;
                 cachedFieldsList = [];
+
+                document.querySelectorAll('.admin-only-nav').forEach(el => el.classList.add('hidden'));
 
                 if (sidebarAuthBox) {
                     sidebarAuthBox.innerHTML = `
@@ -427,7 +430,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     mobileAuthSlot.querySelector('.login-trigger-btn')?.addEventListener('click', () => openAuthModal('login'));
                 }
 
-                if (requestedTab === 13 || requestedTab === 14) requestedTab = 0;
+                if (requestedTab === 13 || requestedTab === 14 || requestedTab === 15) requestedTab = 0;
                 switchTab(requestedTab, true);
                 if (requestedTab === 1) initWeatherTab(null, null);
                 else if (requestedTab === 7) initFeedTab(null, null, classifierMap);
@@ -545,7 +548,7 @@ function loadHubLivePriceTickers() {
         const el = document.getElementById('hub-live-grain');
         if (!el || maxWheat === 0) return;
 
-        const timeStr = latestDate 
+        const timeStr = latestDate
             ? latestDate.toLocaleString('lt-LT', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
             : "";
 

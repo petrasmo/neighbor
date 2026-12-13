@@ -1,4 +1,4 @@
-// js/traktoriai/tractorWorkOrders.js
+// js/ukis/traktoriai/tractorWorkOrders.js
 import { db } from '../../core/firebase.js';
 import { showBottomToast, showDialog } from '../../core/ui.js';
 import { loadCropsClassifier, getAllCrops } from '../../core/cropsClassifier.js';
@@ -14,7 +14,7 @@ let previewMap = null;
 let previewPolygonLayer = null;
 let previewAbLinesLayer = null;
 
-// Gyvos rinkos kainos iš Firestore (be statinių „iš lubų“ reikšmių)
+// Gyvos rinkos kainos iš Firestore
 let liveDieselPriceEurL = null;
 let liveFertPriceEurTon = null;
 let loadedCropsList = [];
@@ -71,11 +71,9 @@ export function refreshWorkOrdersTractorDropdown(realMachines = []) {
             }
             return `<option value="${m.name}|johndeere">${isComb ? '🌾' : '🦌'} ${m.name} (Belaidis JDLink™ Cloud)</option>`;
         }).join('');
-    } else {
-        machineOptions = `<option value="John Deere 8R 370|johndeere">🦌 John Deere 8R 370 (Belaidis JDLink™ Cloud)</option>`;
     }
 
-    const usbOption = `<option value="Ūkio Traktorius (USB)|universal">📱 Kitas ūkio traktorius (USB / Kabinos ekranas)</option>`;
+    const usbOption = `<option value="Ūkio Traktorius (USB)|universal">📱 Ūkio Traktorius (USB / Kabinos ekranas)</option>`;
     sel.innerHTML = machineOptions + usbOption;
 }
 
@@ -121,7 +119,7 @@ export function renderTractorWorkOrdersSection() {
                     <div class="space-y-1">
                         <label class="font-bold uppercase text-slate-300 block">1. Kuriai technikai priskiriame? *</label>
                         <select id="order-tractor-select" class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-3 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
-                            <option value="John Deere 8R 370|johndeere">🦌 John Deere 8R 370 (Belaidis JDLink™ Cloud)</option>
+                            <option value="Ūkio Traktorius (USB)|universal">📱 Ūkio Traktorius (USB / Kabinos ekranas)</option>
                         </select>
                     </div>
 
@@ -154,7 +152,7 @@ export function renderTractorWorkOrdersSection() {
                         </select>
                     </div>
 
-                    <!-- 3B. STANDARTINIAI PARAMETRAI (ARIMUI, KŪLIMUI, PURŠKIMUI, TRĘŠIMUI) -->
+                    <!-- 3B. STANDARTINIAI PARAMETRAI -->
                     <div id="box-order-standard-fields" class="grid grid-cols-2 gap-2.5">
                         <div class="space-y-1">
                             <label id="lbl-order-product" class="font-bold uppercase text-slate-300 block">Operacija / Produktas *</label>
@@ -168,7 +166,7 @@ export function renderTractorWorkOrdersSection() {
                         </div>
                     </div>
 
-                    <!-- 🌱 3C. IŠMANUS SĖJOS KONFIGŪRATORIUS (RODOMAS TIK PASIRINKUS „🌱 Sėja“) -->
+                    <!-- 🌱 3C. IŠMANUS SĖJOS KONFIGŪRATORIUS -->
                     <div id="box-order-seeding-config" class="hidden p-3.5 bg-green-500/10 border border-green-500/40 rounded-xl space-y-3">
                         <div class="flex items-center justify-between border-b border-green-500/30 pb-2">
                             <span class="font-extrabold uppercase text-[11px] text-green-500 flex items-center gap-1.5">
@@ -297,7 +295,6 @@ export function renderTractorWorkOrdersSection() {
                             </div>
                         </div>
 
-                        <!-- GALULAUKĖ IR RANKINIS VAGŲ PASTŪMIMAS (JOHN DEERE STILIUS) -->
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-tractorBorder/50">
                             <div class="space-y-1">
                                 <label class="text-[11px] font-bold text-slate-300 block">🔄 Galulaukė (ratai aplink lauką)</label>
@@ -358,7 +355,6 @@ export function renderTractorWorkOrdersSection() {
             <!-- DEŠINĖ PUSĖ: 1) VAGŲ PATIKROS ŽEMĖLAPIS + SĖJOS LOGISTIKA + 2) DARBŲ ŽURNALAS -->
             <div class="space-y-5">
                 
-                <!-- 1. VAGŲ (AB LINIJŲ) IR MARŠRUTO PATIKROS SIMULIATORIUS -->
                 <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-tractorBorder/70 pb-2.5">
                         <div>
@@ -372,12 +368,11 @@ export function renderTractorWorkOrdersSection() {
                         </span>
                     </div>
 
-                    <!-- MINI ŽEMĖLAPIS SU GALULAUKE, VAGOMIS IR TECHNOLOGINĖMIS VĖŽĖMIS -->
                     <div id="order-ab-preview-map" style="width: 100%; height: 310px; min-height: 310px; border-radius: 14px; overflow: hidden; border: 1.5px solid var(--border-color); background: #0f1712; position: relative; z-index: 10;"></div>
                     <button type="button" id="btn-open-cabin-nav-main" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-95 font-black rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
                         <span>📱</span> <span>Atidaryti Kabinos GPS Navigatorių (Pilnas Ekranas • Vagų Švieslentė & RTK)</span>
                     </button>
-                    <!-- 4 MARŠRUTO PATIKROS RODIKLIAI -->
+
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs pt-1">
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
                             <span class="text-[10px] text-slate-400 uppercase font-bold block">Vagos / Apsisukimai</span>
@@ -401,7 +396,6 @@ export function renderTractorWorkOrdersSection() {
                         </div>
                     </div>
 
-                    <!-- 🌱 SĖJOS LOGISTIKOS SUVESTINĖ (RODOMA TIK PASIRINKUS „🌱 Sėja“) -->
                     <div id="seed-order-logistics-summary" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs pt-2 border-t border-tractorBorder/70">
                         <div class="bg-green-500/10 border border-green-500/40 rounded-xl p-2.5 space-y-0.5">
                             <span class="text-[10px] text-green-400 uppercase font-extrabold block">🛍️ Reikės Didmaišių (po 500 kg)</span>
@@ -427,7 +421,6 @@ export function renderTractorWorkOrdersSection() {
                     </div>
                 </div>
 
-                <!-- 2. SUPLANUOTŲ, VYKDOMŲ IR ATLIKTŲ DARBŲ SĄRAŠAS -->
                 <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-5 shadow-xl space-y-3.5">
                     <div class="border-b border-tractorBorder/70 pb-3 flex flex-wrap items-center justify-between gap-2">
                         <div>
@@ -473,7 +466,6 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
     const shiftInp = document.getElementById('order-ab-shift-input');
     const shiftLbl = document.getElementById('lbl-ab-shift-val');
 
-    // Sėjos laukai
     const seedCropSel = document.getElementById('seed-order-crop-select');
     const seedVarietyInp = document.getElementById('seed-order-variety');
     const seedDensityInp = document.getElementById('seed-order-density');
@@ -799,7 +791,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const isSendNow = pendingSubmitAction === 'send_now';
         const fields = getFieldsFn() || [];
         const deereState = getDeereStateFn() || {};
-        const [tractorName, brandKey] = (document.getElementById('order-tractor-select')?.value || 'John Deere 8R 370|johndeere').split('|');
+        const [tractorName, brandKey] = (document.getElementById('order-tractor-select')?.value || 'Ūkio Traktorius (USB)|universal').split('|');
         const category = catSel?.value || 'Žemės dirbimas';
         const workDate = document.getElementById('order-date-input')?.value || new Date().toISOString().split('T')[0];
         const widthM = parseFloat(widthInp?.value) || 4.0;
@@ -1005,9 +997,6 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
     listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl);
 }
 
-// ============================================================================
-// 📐 MATEMATINIS AUTOTRAC™ GALULAUKIŲ, AB LINIJŲ IR VĖŽIŲ SKAIČIAVIMAS
-// ============================================================================
 function calculateLongestEdgeAngleDeg(coords) {
     const pts = coords.map(p => [
         Number(Array.isArray(p) ? p[0] : p.lat),
@@ -1189,7 +1178,6 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
     const polyMeters = coords.map(toMeters);
     const showHeadlandSwath = !!document.getElementById('order-show-headland-swath')?.checked;
 
-    // 1. GALULAUKĖS (HEADLAND) ŽIEDAI – centras atitrauktas per W/2, 1.5*W... į vidų
     let headlandMetersTotal = 0;
     for (let r = 0; r < headlandRings; r++) {
         const ringPoly = buildInsetPolygonMeters(polyMeters, (r + 0.5) * widthM);
@@ -1226,7 +1214,6 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
         }
     }
 
-    // Vidinė darbo zona iki paskutinės galulaukės centro – kad neliktų neapsėtų kampų!
     const innerWorkPolyMeters = headlandRings > 0
         ? buildInsetPolygonMeters(polyMeters, (headlandRings - 0.5) * widthM)
         : polyMeters;
@@ -1388,9 +1375,6 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
     setTxt('prev-stat-fuel-price-src', liveDieselPriceEurL ? `ORLEN: ${liveDieselPriceEurL.toFixed(3)} €/l` : `Kuro kaina: ${dieselPriceUsed.toFixed(2)} €/l`);
 }
 
-// ============================================================================
-// 📋 DARBO UŽDUOČIŲ SĄRAŠAS (SUPLANUOTA -> SIŲSTI -> UŽBAIGTI Į DARBŲ ŽURNALĄ)
-// ============================================================================
 function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl) {
     if (!currentUser) return;
     if (unsubscribeFieldsTasks) unsubscribeFieldsTasks();
@@ -1432,7 +1416,7 @@ function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, 
                     <div class="flex flex-wrap items-start justify-between gap-2">
                         <div class="space-y-1">
                             <div class="flex items-center gap-2 flex-wrap">
-                                <span class="px-2 py-0.5 rounded bg-tractorSurface border border-tractorBorder font-bold text-[11px]" style="color: var(--text-main);">🚜 ${t.tractorName || 'John Deere 8R 370'}</span>
+                                <span class="px-2 py-0.5 rounded bg-tractorSurface border border-tractorBorder font-bold text-[11px]" style="color: var(--text-main);">🚜 ${t.tractorName || 'Ūkio traktorius'}</span>
                                 <strong class="text-sm font-bold" style="color: var(--text-main);">${t.type} ➔ ${t.fieldName}</strong>
                             </div>
                             <div class="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
@@ -1550,7 +1534,7 @@ function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, 
                 const d = doc.data();
                 cachedCloudTasks.push({
                     id: doc.id,
-                    tractorName: "John Deere 8R 370 (Cloud Files)",
+                    tractorName: "John Deere (Cloud Files)",
                     type: d.taskType || "VRA Siuntimas",
                     fieldName: d.fieldName || "Laukas",
                     product: d.fileName || "Shapefile .ZIP",
@@ -1580,7 +1564,7 @@ async function sendPlannedTaskToTractorCabin(fieldId, taskId) {
         await fRef.update({
             tractorTasks: tasks,
             activeTractorOrder: {
-                tractorName: targetTask.tractorName || 'John Deere 8R 370',
+                tractorName: targetTask.tractorName || 'Ūkio traktorius',
                 taskTitle: `${targetTask.type}: ${targetTask.product}`,
                 angleDeg: targetTask.angleDeg || 90,
                 headlandRings: targetTask.headlandRings !== undefined ? targetTask.headlandRings : 1,
@@ -1590,7 +1574,7 @@ async function sendPlannedTaskToTractorCabin(fieldId, taskId) {
             }
         });
 
-        showBottomToast(`📡 Suplanuota užduotis „${targetTask.type}“ nusiųsta į „${targetTask.tractorName || 'John Deere 8R 370'}“ kabiną!`);
+        showBottomToast(`📡 Suplanuota užduotis „${targetTask.type}“ nusiųsta į „${targetTask.tractorName || 'Ūkio traktorius'}“ kabiną!`);
     } catch (err) {
         showBottomToast("Klaida siunčiant užduotį: " + err.message, "error");
     }
@@ -1616,7 +1600,7 @@ async function completeTaskAndSaveToFieldOperations(fieldId, taskId) {
             product: targetTask.product || 'Lauko darbas',
             rate: targetTask.rate || '',
             cost: parseFloat(targetTask.cost) || 0,
-            notes: targetTask.notes || `Atliko: ${targetTask.tractorName || 'John Deere 8R 370'}`
+            notes: targetTask.notes || `Atliko: ${targetTask.tractorName || 'Ūkio traktorius'}`
         };
 
         const operations = Array.isArray(fData.operations) ? [...fData.operations] : [];
