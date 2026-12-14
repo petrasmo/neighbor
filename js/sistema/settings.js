@@ -2,7 +2,7 @@
 import { db, auth } from '../core/firebase.js';
 import { showDialog, showBottomToast } from '../core/ui.js';
 import { autoRegisterFcmToken } from '../core/notifications.js';
-import { getDistrictFromCoords } from '../core/geoDistricts.js'; // 👈 1 Žingsnio modulis
+import { getDistrictFromCoords } from '../core/geoDistricts.js';
 
 let mapInstance = null;
 let markerInstance = null;
@@ -22,9 +22,9 @@ let hasGarageBase = false;
 export function initSettingsTab(currentUser, userData) {
     cachedCurrentUser = currentUser;
     cachedUserData = userData;
-    
+
     hasGarageBase = !!(userData?.garageLat && userData?.garageLon && userData.garageLat !== 0);
-    
+
     currentCoords.lat = hasGarageBase ? parseFloat(userData.garageLat) : 54.8985;
     currentCoords.lon = hasGarageBase ? parseFloat(userData.garageLon) : 23.9036;
     userSilos = userData?.silos ? [...userData.silos] : [];
@@ -35,6 +35,7 @@ export function initSettingsTab(currentUser, userData) {
 
     const notifPrefs = userData?.notificationPreferences || {
         enabled: false,
+        sosAlerts: false,
         satPass: false,
         matifPrice: false,
         dieselDrop: false,
@@ -78,7 +79,7 @@ export function initSettingsTab(currentUser, userData) {
                     </div>
                     <input id="set-dist-input" type="range" min="5" max="100" value="${userData?.notificationDistance || 20}" 
                         class="w-full accent-tractorPrimary cursor-pointer">
-                    <p class="text-[11px]" style="color: var(--text-muted);">Gausite SOS pagalbos pranešimus iš kaimynų, kurie yra šiuo atstumu nuo jūsų garažo.</p>
+                    <p class="text-[11px]" style="color: var(--text-muted);">Gausite SOS pagalbos pranešimus iš kaimynų, kurie yra šiuo atstumu nuo jūsų garažo (jei įjungta SOS tema žemiau).</p>
                 </div>
 
                 <!-- PRANEŠIMŲ JUOSTA -->
@@ -140,7 +141,6 @@ export function initSettingsTab(currentUser, userData) {
         };
     }
 
-    // 🌟 IŠSAUGOJIMAS SU AUTOMATINIU RAJONU:
     document.getElementById('save-settings-btn').onclick = async (e) => {
         e.preventDefault();
         const name = document.getElementById('set-name-input').value.trim();
@@ -151,7 +151,6 @@ export function initSettingsTab(currentUser, userData) {
         const currentPrefs = cachedUserData?.notificationPreferences || {};
         currentPrefs.enabled = notifEnabled;
 
-        // 🌟 DINAMIŠKAI NUSTATOME RAJONĄ PAGAL GPS:
         const detectedDistrict = await getDistrictFromCoords(currentCoords.lat, currentCoords.lon);
 
         await db.collection("users").doc(currentUser.uid).update({
@@ -160,7 +159,7 @@ export function initSettingsTab(currentUser, userData) {
             notificationDistance: dist,
             garageLat: currentCoords.lat,
             garageLon: currentCoords.lon,
-            garageRegion: detectedDistrict || null, // 👈 Išsaugo oficialų rajoną
+            garageRegion: detectedDistrict || null,
             silos: userSilos,
             notificationPreferences: currentPrefs,
             isSetupComplete: true
@@ -185,38 +184,21 @@ export function initSettingsTab(currentUser, userData) {
         updateCoordsDisplay();
     };
 
-    // 🌟 VISŲ DUOMENŲ KASKADINIS TRYNIMAS
     document.getElementById('delete-account-btn').onclick = () => {
         showDialog("Dėmesio", "Ar tikrai norite pašalinti paskyrą ir visus savo duomenis (laukus, istoriją, nustatymus) negrįžtamai?", "⚠️", async () => {
             const uid = currentUser.uid;
-
-            // 1. Randame ir ištriname visus vartotojo laukus (user_fields)
             const fieldsSnap = await db.collection("user_fields").where("userId", "==", uid).get();
             const batch = db.batch();
-            
-            fieldsSnap.forEach(doc => {
-                batch.delete(doc.ref);
-            });
+            fieldsSnap.forEach(doc => batch.delete(doc.ref));
 
-            // 2. Ištriname vartotojo laukus iš Pasėlių Lygos (league_scores)
             const leagueSnap = await db.collection("league_scores").where("userId", "==", uid).get();
-            leagueSnap.forEach(doc => {
-                batch.delete(doc.ref);
-            });
+            leagueSnap.forEach(doc => batch.delete(doc.ref));
 
-            // 3. Ištriname vartotojo SOS skelbimus (posts)
             const postsSnap = await db.collection("posts").where("userId", "==", uid).get();
-            postsSnap.forEach(doc => {
-                batch.delete(doc.ref);
-            });
+            postsSnap.forEach(doc => batch.delete(doc.ref));
 
-            // 4. Ištriname patį vartotojo profilį (users)
             batch.delete(db.collection("users").doc(uid));
-
-            // Vykdome visų susijusių duomenų ištrynimą vienu metu
             await batch.commit();
-
-            // 5. Ištriname prisijungimą iš Firebase Auth ir perkrauname puslapį
             await auth.currentUser.delete();
             location.reload();
         }, true);
@@ -292,6 +274,14 @@ function ensureModalsInBody(notifPrefs) {
 
                     <div class="space-y-3 pt-1">
                         <p class="text-xs" style="color: var(--text-muted);">Pažymėkite, apie kokius įvykius norite gauti skubius pranešimus:</p>
+
+                        <div class="topic-row flex items-start gap-3 p-3.5 bg-tractorBg rounded-xl border border-tractorBorder cursor-pointer transition select-none ${garageClass}" data-req="garageBase" data-type="sos">
+                            <input type="checkbox" id="modal-notif-sos" class="w-4 h-4 mt-0.5 accent-tractorPrimary cursor-pointer pointer-events-none">
+                            <div>
+                                <strong class="text-xs block" style="color: var(--text-main);">🚨 SOS pranešimai (pagalba kaimynams)</strong>
+                                <span class="text-[11px] block mt-0.5" style="color: var(--text-muted);">Gauti skubius pranešimus, kai aplinkiniams ūkininkams jūsų nurodytu spinduliu prireikia pagalbos laukuose.</span>
+                            </div>
+                        </div>
 
                         <div class="topic-row flex items-start gap-3 p-3.5 bg-tractorBg rounded-xl border border-tractorBorder cursor-pointer transition select-none" data-type="matif">
                             <input type="checkbox" id="modal-notif-matif" class="w-4 h-4 mt-0.5 accent-tractorPrimary cursor-pointer pointer-events-none">
@@ -372,6 +362,7 @@ function setupNotifTopicsModalEvents() {
     if (openBtn && modal) {
         openBtn.onclick = () => {
             const prefs = cachedUserData?.notificationPreferences || {};
+            document.getElementById('modal-notif-sos').checked = !!prefs.sosAlerts;
             document.getElementById('modal-notif-matif').checked = !!prefs.matifPrice;
             document.getElementById('modal-notif-diesel').checked = !!prefs.dieselDrop;
             document.getElementById('modal-notif-nma').checked = !!prefs.nmaDeadlines;
@@ -389,7 +380,7 @@ function setupNotifTopicsModalEvents() {
     document.querySelectorAll('.topic-row').forEach(row => {
         row.onclick = () => {
             const req = row.getAttribute('data-req');
-            
+
             if (req === 'anyField' && !hasAnyField) {
                 showBottomToast("Pirmiausia „Mano Laukai“ skiltyje pridėkite bent vieną savo lauką.", "warning");
                 return;
@@ -418,6 +409,7 @@ function setupNotifTopicsModalEvents() {
 
             const updatedPrefs = {
                 enabled: isEnabled,
+                sosAlerts: document.getElementById('modal-notif-sos').checked,
                 matifPrice: document.getElementById('modal-notif-matif').checked,
                 dieselDrop: document.getElementById('modal-notif-diesel').checked,
                 nmaDeadlines: document.getElementById('modal-notif-nma').checked,

@@ -64,7 +64,8 @@ const {
   checkAndSendMatifAlerts, 
   checkAndSendDieselAlerts, 
   checkAndSendNmaAlerts,
-  checkAndSendFieldAndWeatherAlerts
+  checkAndSendFieldAndWeatherAlerts,
+  sendSosPostNotifications
 } = require("./notificationsHelper");
 const CDSE_INSTANCE_ID = "2ecdf3ed-4338-4577-a502-11dd5b2df254";
 const axios = require("axios");
@@ -1382,4 +1383,18 @@ exports.updateAdminGpsLicense = onRequest({ cors: true, invoker: "public" }, asy
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
+});
+
+// ========================================================
+// 🚨 28. SKUBUS SOS PRANEŠIMAS KAIMYNAMS (Sukuriamas naujas posts įrašas)
+// ========================================================
+exports.onSosPostCreated = onDocumentWritten("posts/{postId}", async (event) => {
+  const beforeExists = event.data?.before?.exists;
+  const afterData = event.data?.after?.exists ? event.data.after.data() : null;
+
+  // Siunčiame tik kai sukuriamas naujas skelbimas (ne redaguojant ar trinant)
+  if (beforeExists || !afterData) return;
+
+  const sentCount = await sendSosPostNotifications(db, admin, afterData);
+  console.log(`🚨 SOS pranešimas išsiųstas į ${sentCount} įrenginių.`);
 });

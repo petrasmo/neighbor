@@ -1,3 +1,4 @@
+
 // js/core/sidebar.js
 
 export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
@@ -17,7 +18,7 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
 
     const isUkisActive = (activeTab >= 2 && activeTab <= 6) || activeTab === 10;
     const isTechnikaActive = activeTab === 13 || activeTab === 14;
-    const isBendruomeneActive = (activeTab >= 7 && activeTab <= 8) || activeTab === 11 || activeTab === 12;
+    const isBendruomeneActive = activeTab === 7 || activeTab === 11 || activeTab === 12;
 
     // 1. DESKTOP ŠONINIS MENIU
     if (sidebarContainer) {
@@ -76,7 +77,7 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                             </button>
                         </div>
 
-                        <!-- 3. ŪKIS IR LAUKAI (ŠVARI AGRONOMIJA) -->
+                        <!-- 3. ŪKIS IR LAUKAI -->
                         <div class="sidebar-category space-y-1 border border-tractorBorder/60 rounded-xl p-1.5 bg-tractorBg/40">
                             <div class="sidebar-cat-header flex items-center justify-between px-3 py-1.5 font-bold text-slate-400 uppercase tracking-wider text-[10px] cursor-pointer hover:text-white transition select-none">
                                 <span class="flex items-center gap-1.5"><span class="notranslate" translate="no">🌾</span> <span>Ūkis ir Laukai</span></span>
@@ -104,7 +105,7 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                             </div>
                         </div>
 
-                        <!-- 4. 🌟 NAUJA KATEGORIJA: MANO TECHNIKA IR ĮRANGA -->
+                        <!-- 4. MANO TECHNIKA IR ĮRANGA -->
                         <div class="sidebar-category space-y-1 border border-tractorBorder/60 rounded-xl p-1.5 bg-tractorBg/40">
                             <div class="sidebar-cat-header flex items-center justify-between px-3 py-1.5 font-bold text-slate-400 uppercase tracking-wider text-[10px] cursor-pointer hover:text-white transition select-none">
                                 <span class="flex items-center gap-1.5"><span class="notranslate" translate="no">🚜</span> <span>Mano Technika ir Įranga</span></span>
@@ -120,10 +121,10 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                             </div>
                         </div>
 
-                        <!-- 5. BENDRUOMENĖ IR PARKAS (GARAŽAS PALIKTAS ČIA) -->
+                        <!-- 5. BENDRUOMENĖ -->
                         <div class="sidebar-category space-y-1 border border-tractorBorder/60 rounded-xl p-1.5 bg-tractorBg/40">
                             <div class="sidebar-cat-header flex items-center justify-between px-3 py-1.5 font-bold text-slate-400 uppercase tracking-wider text-[10px] cursor-pointer hover:text-white transition select-none">
-                                <span class="flex items-center gap-1.5"><span class="notranslate" translate="no">🤝</span> <span>Bendruomenė ir Parkas</span></span>
+                                <span class="flex items-center gap-1.5"><span class="notranslate" translate="no">🤝</span> <span>Bendruomenė</span></span>
                                 <span class="cat-arrow notranslate text-[10px] transform transition-transform duration-200 ${isBendruomeneActive ? 'rotate-180' : ''}" translate="no">▼</span>
                             </div>
                             <div class="sidebar-cat-body space-y-1 ${isBendruomeneActive ? '' : 'hidden'}">
@@ -135,9 +136,6 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                                 </button>
                                 <button class="nav-tab-btn w-full text-left px-3 py-2 rounded-lg font-semibold transition flex items-center gap-2.5 cursor-pointer ${activeTab === 7 ? 'bg-tractorPrimary text-white shadow' : 'text-slate-300 hover:text-white hover:bg-tractorCard'}" ${getNavClickAction(7)}>
                                     <span class="notranslate" translate="no">🚨</span> <span>SOS Pagalba kaimynams</span>
-                                </button>
-                                <button class="nav-tab-btn w-full text-left px-3 py-2 rounded-lg font-semibold transition flex items-center gap-2.5 cursor-pointer ${activeTab === 8 ? 'bg-tractorPrimary text-white shadow' : 'text-slate-300 hover:text-white hover:bg-tractorCard'}" ${getNavClickAction(8)}>
-                                    <span class="notranslate" translate="no">🔧</span> <span>Turima technika (Garažas)</span>
                                 </button>
                             </div>
                         </div>
@@ -185,7 +183,7 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
         }, 50);
     }
 
-    // 2. MOBILI VIRŠUTINĖ JUOSTA (su ⚙️ Nustatymais viršuje!)
+    // 2. MOBILI VIRŠUTINĖ JUOSTA
     if (mobileHeaderContainer) {
         mobileHeaderContainer.innerHTML = `
             <div class="bg-tractorSurface border-b border-tractorBorder w-full px-3 py-2.5 flex justify-between items-center relative z-[150] shadow-sm shrink-0">
@@ -219,7 +217,7 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
         `;
     }
 
-    // 3. MOBILI APATINĖ JUOSTA (5 aiškūs mygtukai: Skaičiuoklės | Orai | Laukai | Technika | Bendruomenė)
+    // 3. MOBILI APATINĖ JUOSTA
     if (mobileNavContainer) {
         mobileNavContainer.innerHTML = `
             <nav class="fixed bottom-0 left-0 right-0 bg-tractorSurface border-t border-tractorBorder h-16 px-1.5 flex justify-around items-center z-50 shadow-2xl">
@@ -333,7 +331,7 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                 </div>
             </div>
 
-            <!-- 🚜 NAUJAS MOBILUS LAPAS: MANO TECHNIKA IR ĮRANGA -->
+            <!-- 🚜 MANO TECHNIKA IR ĮRANGA -->
             <div id="mobile-technika-sheet" class="fixed inset-0 bg-black/80 z-[150] hidden flex flex-col justify-end backdrop-blur-sm transition-all">
                 <div class="bg-tractorSurface border-t border-tractorBorder p-6 rounded-t-3xl space-y-4 max-h-[80vh] overflow-y-auto shadow-2xl">
                     <div class="flex justify-between items-center border-b border-tractorBorder/70 pb-3">
@@ -354,13 +352,13 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                 </div>
             </div>
 
-            <!-- 🤝 BENDRUOMENĖ IR PARKAS LAPAS (GARAŽAS PALIKTAS ČIA) -->
+            <!-- 🤝 BENDRUOMENĖ LAPAS -->
             <div id="mobile-bendruomene-sheet" class="fixed inset-0 bg-black/80 z-[150] hidden flex flex-col justify-end backdrop-blur-sm transition-all">
                 <div class="bg-tractorSurface border-t border-tractorBorder p-6 rounded-t-3xl space-y-4 max-h-[80vh] overflow-y-auto shadow-2xl">
                     <div class="flex justify-between items-center border-b border-tractorBorder/70 pb-3">
                         <div class="flex items-center gap-2">
                             <span class="text-xl notranslate" translate="no">🤝</span>
-                            <h3 class="font-oswald text-lg font-bold text-white uppercase tracking-wider">Bendruomenė ir Parkas</h3>
+                            <h3 class="font-oswald text-lg font-bold text-white uppercase tracking-wider">Bendruomenė</h3>
                         </div>
                         <button id="btn-close-bendruomene-sheet" class="text-slate-400 hover:text-white text-xl font-bold cursor-pointer notranslate" translate="no">✕</button>
                     </div>
@@ -373,9 +371,6 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                         </button>
                         <button class="nav-tab-btn text-left p-3.5 rounded-xl bg-tractorBg hover:bg-tractorPrimary/20 border border-tractorBorder flex items-center gap-3 font-bold text-white transition cursor-pointer ${activeTab === 7 ? 'border-tractorPrimary bg-tractorPrimary/20 text-green-400' : ''}" ${getNavClickAction(7)}>
                             <span class="text-base notranslate" translate="no">🚨</span> <span>SOS Pagalba kaimynams</span>
-                        </button>
-                        <button class="nav-tab-btn text-left p-3.5 rounded-xl bg-tractorBg hover:bg-tractorPrimary/20 border border-tractorBorder flex items-center gap-3 font-bold text-white transition cursor-pointer ${activeTab === 8 ? 'border-tractorPrimary bg-tractorPrimary/20 text-green-400' : ''}" ${getNavClickAction(8)}>
-                            <span class="text-base notranslate" translate="no">🔧</span> <span>Turima technika (Garažas)</span>
                         </button>
                     </div>
                 </div>

@@ -3,119 +3,167 @@ import { db } from '../core/firebase.js';
 import { showDialog, showBottomToast } from '../core/ui.js';
 import { loginWithGoogle } from '../core/auth.js';
 import { calculateDist } from '../skaiciuokles/grainCalculator.js';
-import { createCustomSelect } from '../core/customSelect.js';
 
 let unsubscribePosts = null;
-let selectedTechObj = null;
-let cachedTechUsers = [];
+let selectedCategory = { id: 'tech', label: '🚜 Reikia technikos' };
+let cachedNearbyUsers = [];
 let currentSourceCoords = { lat: null, lon: null };
+
+const SOS_CATEGORIES = [
+    { id: 'tech',      label: '🚜 Reikia technikos',        placeholder: 'Pvz.: Reikia traktoriaus su priekaba / kombaino 10 ha...' },
+    { id: 'service',   label: '🛠️ Reikia paslaugos',        placeholder: 'Pvz.: Reikia purškimo, sėjos, transportavimo ar remonto...' },
+    { id: 'emergency', label: '🚨 Skubi pagalba (nelaimė)', placeholder: 'Pvz.: Užklimpo traktorius, trūko šlanga, reikia ištraukti...' },
+    { id: 'invite',    label: '🤝 Noriu pakviesti',         placeholder: 'Pvz.: Kviečiu kaimynus į talką, lauko dieną ar susitikimą...' }
+];
 
 export function initFeedTab(currentUser, userData, classifierMap) {
     const container = document.getElementById('view-tab-feed');
     if (!container) return;
 
-    const techItems = Object.entries(classifierMap || {})
-        .map(([id, name]) => ({ id, name, icon: '🚜' }))
-        .sort((a, b) => a.name.localeCompare(b.name));
+    const categoryButtonsHtml = SOS_CATEGORIES.map((cat, idx) => `
+        <button type="button" data-sos-cat="${cat.id}" class="btn-sos-cat-pill px-3 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer text-left flex items-center gap-1.5 ${idx === 0 ? 'bg-tractorPrimary text-white border-tractorPrimary shadow' : 'bg-tractorBg text-slate-300 border-tractorBorder hover:border-tractorPrimary'}">
+            <span>${cat.label}</span>
+        </button>
+    `).join('');
 
     container.innerHTML = `
-        <div class="space-y-6 max-w-5xl mx-auto w-full">
+        <div class="space-y-5 w-full">
             
-            <!-- 1. RYŠKUS VEIKSMO BANERIS SU SLIDE-DOWN FORMA -->
-            <div class="bg-tractorSurface border border-tractorBorder rounded-2xl p-6 md:p-8 shadow-xl space-y-4 w-full">
-                
-                <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div class="space-y-1.5">
-                        <div class="inline-flex items-center gap-1.5 bg-red-950/40 border border-red-800/60 text-red-400 text-xs px-3 py-1 rounded-full font-bold uppercase tracking-wider">
-                            <span>🚨</span> Skubi pagalba laukuose
-                        </div>
-                        <h2 class="font-oswald text-2xl md:text-3xl font-bold uppercase tracking-wider text-white">
-                            Reikia technikos ar sugedo traktorius?
-                        </h2>
-                        <p class="text-xs md:text-sm text-slate-300">
-                            Išsiųskite skubų SOS pranešimą – jį akimirksniu pamatys aplinkiniai ūkininkai jūsų nustatytu spinduliu.
-                        </p>
+            <!-- 1. ANTRAŠTĖ PER VISĄ PLOTĮ SU MYGTUKU DEŠINĖJE -->
+            <div class="border-b border-tractorBorder pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="inline-flex items-center gap-1.5 bg-green-500/15 border border-green-500/30 text-green-600 dark:text-green-400 text-xs px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
+                        <span>🤝</span> Bendruomenė ir pagalba
                     </div>
-
-                    <button id="btn-toggle-sos-form" class="h-12 px-6 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs md:text-sm uppercase tracking-wider shadow-lg shadow-tractorPrimary/20 flex items-center justify-center gap-2 cursor-pointer transition shrink-0">
-                        <span id="sos-btn-icon" class="text-base">➕</span> 
-                        <span id="sos-btn-text">SKELBTI SOS PAGALBĄ</span>
-                    </button>
+                    <h2 class="font-oswald text-2xl md:text-3xl font-bold uppercase tracking-wider flex items-center gap-2" style="color: var(--text-main);">
+                        <span>📢</span> Pagalba Laukuose ir Kvietimai Kaimynams
+                    </h2>
+                    <p class="text-xs md:text-sm text-slate-400">
+                        Reikia technikos, paslaugos, skubios pagalbos ar norite pakviesti kaimynus? Išsiųskite žinutę pasirinktu spinduliu.
+                    </p>
                 </div>
 
-                <!-- SLIDE-DOWN FORMA -->
-                <div id="sos-form-slide-container" class="hidden pt-5 border-t border-tractorBorder/70 transition-all duration-300">
-                    <form id="create-post-form" class="space-y-4 bg-tractorBg/90 p-5 md:p-7 rounded-2xl border border-tractorBorder">
-                        <div class="flex items-center justify-between border-b border-tractorBorder/60 pb-3">
-                            <h3 class="font-oswald text-xl font-bold text-white uppercase tracking-wider">
-                                Naujas SOS pagalbos skelbimas
-                            </h3>
-                            <span class="text-xs text-slate-400">Užpildykite prašymą</span>
+                <button type="button" id="btn-open-sos-modal" class="h-11 px-5 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs md:text-sm uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 cursor-pointer transition shrink-0 self-start sm:self-auto whitespace-nowrap">
+                    <span>➕</span> <span>Skelbti pranešimą</span>
+                </button>
+            </div>
+
+            <!-- 2. AKTYVIŲ SKELBIMŲ SĄRAŠAS PER VISĄ PLOTĮ -->
+            <div class="bg-tractorSurface border border-tractorBorder rounded-2xl p-4 sm:p-6 shadow-xl space-y-4 w-full">
+                <div class="flex items-center justify-between border-b border-tractorBorder/70 pb-3">
+                    <h3 class="font-oswald text-lg md:text-xl font-bold uppercase tracking-wider flex items-center gap-2" style="color: var(--text-main);">
+                        <span>📣</span> Aktyvūs kaimynų skelbimai
+                    </h3>
+                    <span class="text-xs font-medium text-slate-400">Atnaujinama gyvai</span>
+                </div>
+                
+                <div id="posts-list-container" class="space-y-3.5 w-full">
+                    <div class="text-center py-8 text-slate-500 text-xs">Kraunami skelbimai...</div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- BOTTOM SHEET: NAUJAS PRANEŠIMAS KAIMYNAMS (SU × DEŠINĖJE VIRŠUJE) -->
+        <div id="sos-create-modal" class="fixed inset-0 bg-black/80 hidden flex flex-col justify-end items-center p-0 backdrop-blur-sm transition-all duration-300" style="z-index: 10005;">
+            <div class="bg-tractorSurface border-t-2 border-x-2 border-b-0 border-tractorBorder rounded-t-3xl rounded-b-none max-w-2xl w-full shadow-2xl relative text-xs" style="max-height: 92dvh; display: flex; flex-direction: column; overflow: hidden;">
+                
+                <div class="shrink-0 flex items-center justify-between border-b border-tractorBorder px-5 sm:px-6 pt-4 pb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xl">📢</span>
+                        <h3 class="font-oswald text-lg sm:text-xl font-bold uppercase tracking-wider" style="color: var(--text-main);">
+                            Naujas pranešimas kaimynams
+                        </h3>
+                    </div>
+                    <button type="button" id="btn-close-sos-modal" class="w-9 h-9 rounded-xl bg-tractorBg hover:bg-tractorCard border border-tractorBorder text-slate-400 hover:text-white text-xl font-bold cursor-pointer flex items-center justify-center leading-none">&times;</button>
+                </div>
+
+                <form id="create-post-form" style="display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden;">
+                    <div class="px-5 sm:px-6 py-4 space-y-4" style="flex: 1 1 auto; overflow-y: auto;">
+                        
+                        <!-- 4 KATEGORIJOS -->
+                        <div class="space-y-1.5">
+                            <label class="text-xs font-bold text-tractorPrimaryLight uppercase tracking-wider block">
+                                1. Pasirinkite temą *
+                            </label>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                ${categoryButtonsHtml}
+                            </div>
                         </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- ANTRAŠTĖ IR VIETA -->
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div class="space-y-1.5">
                                 <label class="text-xs font-bold text-tractorPrimaryLight uppercase tracking-wider block">
-                                    Ieškoma technika *
+                                    2. Trumpa antraštė *
                                 </label>
-                                <div id="sos-tech-select-box"></div>
+                                <input id="sos-title-input" type="text" required placeholder="${SOS_CATEGORIES[0].placeholder}"
+                                    class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-3.5 text-xs sm:text-sm placeholder-slate-500 font-semibold outline-none" style="color: var(--text-main);">
                             </div>
 
                             <div class="space-y-1.5">
-                                <label class="text-xs font-bold text-slate-300 uppercase tracking-wider block">Kur reikia pagalbos?</label>
-                                <select id="sos-location-source" class="w-full h-12 bg-tractorSurface border border-tractorBorder focus:border-tractorPrimary rounded-xl px-4 text-xs md:text-sm text-white font-semibold outline-none cursor-pointer">
+                                <label class="text-xs font-bold text-slate-400 uppercase tracking-wider block">Kur reikia pagalbos / vieta?</label>
+                                <select id="sos-location-source" class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-3.5 text-xs sm:text-sm font-semibold outline-none cursor-pointer" style="color: var(--text-main);">
                                     <option value="garage">Mano Garažo / Ūkio vieta (iš nustatymų)</option>
                                     <option value="current">Dabartinė kompiuterio / telefono vieta (GPS)</option>
                                 </select>
                             </div>
                         </div>
 
-                        <div class="space-y-2 bg-tractorSurface p-4 rounded-xl border border-tractorBorder/60">
-                            <div class="flex justify-between items-center text-xs md:text-sm">
-                                <span class="font-bold text-slate-200 uppercase tracking-wider">Pranešimo sklaidos spindulys</span>
-                                <span id="sos-radius-label" class="font-bold text-tractorPrimaryLight bg-tractorPrimary/20 px-3 py-1 rounded-lg border border-tractorPrimary/40">20 km</span>
+                        <div class="space-y-2 bg-tractorBg p-4 rounded-xl border border-tractorBorder">
+                            <div class="flex justify-between items-center text-xs">
+                                <span class="font-bold uppercase tracking-wider" style="color: var(--text-main);">Pranešimo sklaidos spindulys</span>
+                                <span id="sos-radius-label" class="font-bold text-tractorPrimaryLight bg-tractorPrimary/20 px-3 py-1 rounded-lg border border-tractorPrimary/40 font-mono">20 km</span>
                             </div>
                             <input id="sos-radius-input" type="range" min="5" max="100" value="20" class="w-full accent-tractorPrimary cursor-pointer">
-                            <div id="sos-potential-recipients" class="text-xs md:text-sm text-slate-200 pt-2 border-t border-tractorBorder/60 flex items-center gap-2 font-medium">
-                                <span>ℹ️</span> <span>Pasirinkite ieškomą techniką, kad matytumėte potencialių gavėjų skaičių.</span>
+                            <div id="sos-potential-recipients" class="text-xs pt-2 border-t border-tractorBorder/60 flex items-center gap-2 font-medium text-slate-300">
+                                <span>⏳</span> <span>Skaičiuojami aplinkiniai ūkininkai...</span>
                             </div>
                         </div>
 
                         <div class="space-y-1.5">
-                            <label class="text-xs font-bold text-slate-300 uppercase tracking-wider block">Situacijos aprašymas *</label>
-                            <textarea id="sos-message-input" rows="3" required placeholder="Pvz.: Skubiai reikia kombaino nukulti 15 ha miežių prieš lietų. Tel. atsiliepiu visą parą..." 
-                                class="w-full bg-tractorSurface border border-tractorBorder focus:border-tractorPrimary rounded-xl p-4 text-xs md:text-sm text-white placeholder-slate-500 outline-none"></textarea>
+                            <label class="text-xs font-bold text-slate-400 uppercase tracking-wider block">Detalesnis aprašymas *</label>
+                            <textarea id="sos-message-input" rows="3" required placeholder="Aprašykite situaciją, laiką ar tikslesnę vietą..." 
+                                class="w-full bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl p-3.5 text-xs sm:text-sm placeholder-slate-500 outline-none" style="color: var(--text-main);"></textarea>
                         </div>
 
-                        <div class="flex items-center gap-3 pt-2">
-                            <button type="button" id="btn-cancel-sos" class="px-6 h-12 bg-tractorSurface hover:bg-zinc-800 border border-tractorBorder text-slate-300 font-bold rounded-xl text-xs md:text-sm uppercase tracking-wider transition">
-                                Atšaukti
-                            </button>
-                            <button type="submit" id="btn-submit-sos" class="flex-1 h-12 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs md:text-sm uppercase tracking-wider shadow-lg shadow-tractorPrimary/20 flex items-center justify-center gap-2 cursor-pointer transition">
-                                <span>🚨</span> SIŲSTI SOS PRANEŠIMĄ KAIMYNAMS
-                            </button>
-                        </div>
-                    </form>
-                </div>
+                    </div>
 
+                    <div class="shrink-0 px-5 sm:px-6 py-3.5 border-t border-tractorBorder bg-tractorSurface flex items-center gap-3">
+                        <button type="button" id="btn-cancel-sos" class="px-5 h-11 bg-tractorBg hover:bg-tractorCard border border-tractorBorder font-bold rounded-xl text-xs uppercase tracking-wider transition cursor-pointer" style="color: var(--text-main);">
+                            Atšaukti
+                        </button>
+                        <button type="submit" id="btn-submit-sos" class="flex-1 h-11 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 cursor-pointer transition">
+                            <span>📢</span> <span>Siųsti pranešimą kaimynams</span>
+                        </button>
+                    </div>
+                </form>
             </div>
-
-            <!-- 2. AKTYVIŲ SKELBIMŲ SĄRAŠAS -->
-            <div class="space-y-4 w-full">
-                <div class="flex items-center justify-between border-b border-tractorBorder/70 pb-3 px-1">
-                    <h3 class="font-oswald text-xl md:text-2xl font-bold uppercase tracking-wider text-white flex items-center gap-2">
-                        <span>📢</span> Aktyvūs pagalbos prašymai
-                    </h3>
-                    <span class="text-xs font-medium text-slate-400">Atnaujinama gyvai</span>
-                </div>
-                
-                <div id="posts-list-container" class="space-y-4 w-full">
-                    <div class="text-center py-8 text-slate-500 text-xs">Kraunami skelbimai...</div>
-                </div>
-            </div>
-
         </div>
     `;
+
+    // 4 temų mygtukų perjungimas
+    document.querySelectorAll('.btn-sos-cat-pill').forEach(btn => {
+        btn.onclick = () => {
+            const catId = btn.getAttribute('data-sos-cat');
+            const found = SOS_CATEGORIES.find(c => c.id === catId) || SOS_CATEGORIES[0];
+            selectedCategory = { id: found.id, label: found.label };
+
+            document.querySelectorAll('.btn-sos-cat-pill').forEach(b => {
+                if (b === btn) {
+                    b.className = 'btn-sos-cat-pill px-3 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer text-left flex items-center gap-1.5 bg-tractorPrimary text-white border-tractorPrimary shadow';
+                } else {
+                    b.className = 'btn-sos-cat-pill px-3 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer text-left flex items-center gap-1.5 bg-tractorBg text-slate-300 border-tractorBorder hover:border-tractorPrimary';
+                }
+            });
+
+            const titleInp = document.getElementById('sos-title-input');
+            if (titleInp) {
+                titleInp.placeholder = found.placeholder;
+                titleInp.focus();
+            }
+        };
+    });
 
     const resolveSourceCoordinates = async () => {
         const locSource = document.getElementById('sos-location-source')?.value || 'garage';
@@ -142,17 +190,16 @@ export function initFeedTab(currentUser, userData, classifierMap) {
         const radiusInput = document.getElementById('sos-radius-input');
         if (!infoEl || !radiusInput) return;
 
-        if (!selectedTechObj) {
-            infoEl.innerHTML = `<span>ℹ️</span> <span class="text-slate-300">Pasirinkite ieškomą techniką, kad matytumėte potencialių gavėjų skaičių.</span>`;
-            return;
-        }
-
         const selectedRadius = parseFloat(radiusInput.value) || 20;
         const { lat, lon } = currentSourceCoords;
+        if (!lat || !lon) return;
 
         let count = 0;
-        cachedTechUsers.forEach(u => {
+        cachedNearbyUsers.forEach(u => {
             if (currentUser && u.userId === currentUser.uid) return;
+            const prefs = u.notificationPreferences || {};
+            if (prefs.enabled !== true || prefs.sosAlerts !== true) return;
+
             const uLat = parseFloat(u.garageLat);
             const uLon = parseFloat(u.garageLon);
             if (!uLat || !uLon) return;
@@ -166,18 +213,18 @@ export function initFeedTab(currentUser, userData, classifierMap) {
         });
 
         if (count > 0) {
-            infoEl.innerHTML = `<span>📡</span> <span class="text-green-400 font-bold text-sm">Šį SOS pranešimą gaus potencialūs kaimynai: ${count}</span>`;
+            infoEl.innerHTML = `<span>📡</span> <span class="text-green-500 font-bold text-xs sm:text-sm">Šį pranešimą gaus kaimynai (${selectedRadius} km spinduliu): ${count}</span>`;
         } else {
-            infoEl.innerHTML = `<span>⚠️</span> <span class="text-amber-400 font-semibold">Šiuo spinduliu (${selectedRadius} km) kaimynų su šia technika nerasta. Pabandykite padidinti spindulį.</span>`;
+            infoEl.innerHTML = `<span>⚠️</span> <span class="text-amber-500 font-semibold">Šiuo spinduliu (${selectedRadius} km) ūkininkų su įjungtais SOS pranešimais nerasta. Pabandykite padidinti spindulį.</span>`;
         }
     };
 
-    const fetchPotentialUsersForTech = async () => {
+    const fetchPotentialSosRecipients = async () => {
         const infoEl = document.getElementById('sos-potential-recipients');
-        if (!selectedTechObj || !currentUser) return;
+        if (!currentUser) return;
 
         if (infoEl) {
-            infoEl.innerHTML = `<span>⏳</span> <span class="text-slate-300">Tikrinamas potencialių gavėjų skaičius...</span>`;
+            infoEl.innerHTML = `<span>⏳</span> <span class="text-slate-400">Skaičiuojami aplinkiniai ūkininkai...</span>`;
         }
 
         try {
@@ -186,82 +233,64 @@ export function initFeedTab(currentUser, userData, classifierMap) {
             const maxLat = lat + 0.9;
 
             const snap = await db.collection("users")
-                .where("ownedTech", "array-contains", selectedTechObj.id)
                 .where("garageLat", ">=", minLat)
                 .where("garageLat", "<=", maxLat)
                 .get();
 
-            cachedTechUsers = [];
+            cachedNearbyUsers = [];
             snap.forEach(doc => {
                 const d = doc.data();
                 d.userId = d.userId || doc.id;
-                cachedTechUsers.push(d);
+                cachedNearbyUsers.push(d);
             });
 
             updateRecipientsCountUI();
         } catch (err) {
             console.error("Klaida tikrinant potencialius gavėjus:", err);
             if (infoEl) {
-                infoEl.innerHTML = `<span>⚠️</span> <span class="text-red-400">Nepavyko patikrinti gavėjų skaičiaus (patikrinkite Firestore indeksą konsolėje).</span>`;
+                infoEl.innerHTML = `<span>⚠️</span> <span class="text-red-500">Nepavyko patikrinti gavėjų skaičiaus.</span>`;
             }
         }
     };
 
-    createCustomSelect({
-        containerId: 'sos-tech-select-box',
-        placeholder: '🔍 Ieškoti mašinos...',
-        items: techItems,
-        selectedId: '',
-        onSelect: (item) => {
-            selectedTechObj = item;
-            fetchPotentialUsersForTech();
-        }
-    });
-
-    const toggleBtn = document.getElementById('btn-toggle-sos-form');
+    const sosModal = document.getElementById('sos-create-modal');
+    const openBtn = document.getElementById('btn-open-sos-modal');
+    const closeBtn = document.getElementById('btn-close-sos-modal');
     const cancelBtn = document.getElementById('btn-cancel-sos');
-    const formContainer = document.getElementById('sos-form-slide-container');
-    const btnIcon = document.getElementById('sos-btn-icon');
-    const btnText = document.getElementById('sos-btn-text');
 
-    const toggleForm = () => {
-        if (!currentUser) {
-            showDialog(
-                "Reikalingas prisijungimas",
-                "Norėdami paskelbti skubų SOS pagalbos prašymą kaimynams, prisijunkite su savo „Google“ paskyra.",
-                "🔒",
-                loginWithGoogle,
-                true
-            );
-            return;
-        }
+    const closeSosModal = () => sosModal?.classList.add('hidden');
 
-        const isHidden = formContainer.classList.contains('hidden');
-        if (isHidden) {
+    if (openBtn) {
+        openBtn.onclick = () => {
+            if (!currentUser) {
+                showDialog(
+                    "Reikalingas prisijungimas",
+                    "Norėdami paskelbti pranešimą kaimynams, prisijunkite su savo „Google“ paskyra.",
+                    "🔒",
+                    loginWithGoogle,
+                    true
+                );
+                return;
+            }
             const cleanPhone = (userData?.phone || "").trim();
             if (cleanPhone.length < 9) {
                 showDialog(
                     "Trūksta telefono numerio",
-                    "Norėdami skelbti SOS pagalbos prašymą, pirmiausia nurodykite savo tikslų telefono numerį (bent 9 simboliai) skiltyje „Nustatymai“.",
+                    "Norėdami skelbti pranešimą kaimynams, pirmiausia nurodykite savo tikslų telefono numerį (bent 9 simboliai) skiltyje „Nustatymai“.",
                     "📞"
                 );
                 return;
             }
+            sosModal?.classList.remove('hidden');
+            fetchPotentialSosRecipients();
+        };
+    }
 
-            formContainer.classList.remove('hidden');
-            btnIcon.textContent = '✖';
-            btnText.textContent = 'UŽDARYTI FORMĄ';
-            toggleBtn.classList.replace('bg-tractorPrimary', 'bg-zinc-800');
-        } else {
-            formContainer.classList.add('hidden');
-            btnIcon.textContent = '➕';
-            btnText.textContent = 'SKELBTI SOS PAGALBĄ';
-            toggleBtn.classList.replace('bg-zinc-800', 'bg-tractorPrimary');
-        }
-    };
-
-    toggleBtn.onclick = toggleForm;
-    cancelBtn.onclick = toggleForm;
+    if (closeBtn) closeBtn.onclick = closeSosModal;
+    if (cancelBtn) cancelBtn.onclick = closeSosModal;
+    sosModal?.addEventListener('click', (e) => {
+        if (e.target === sosModal) closeSosModal();
+    });
 
     const radiusInput = document.getElementById('sos-radius-input');
     const radiusLabel = document.getElementById('sos-radius-label');
@@ -275,9 +304,7 @@ export function initFeedTab(currentUser, userData, classifierMap) {
     const locSelect = document.getElementById('sos-location-source');
     if (locSelect) {
         locSelect.onchange = () => {
-            if (selectedTechObj) {
-                fetchPotentialUsersForTech();
-            }
+            fetchPotentialSosRecipients();
         };
     }
 
@@ -297,14 +324,15 @@ export function initFeedTab(currentUser, userData, classifierMap) {
                 return;
             }
 
-            if (!selectedTechObj) {
-                showBottomToast("Pasirinkite konkrečią ieškomą mašiną!", "warning");
+            const titleText = document.getElementById('sos-title-input')?.value.trim();
+            if (!titleText) {
+                showBottomToast("Įrašykite trumpą skelbimo antraštę!", "warning");
                 return;
             }
 
             const submitBtn = document.getElementById('btn-submit-sos');
             submitBtn.disabled = true;
-            submitBtn.innerHTML = `<span>⏳</span> Siunčiama...`;
+            submitBtn.innerHTML = `<span>⏳</span> <span>Siunčiama...</span>`;
 
             try {
                 const msg = document.getElementById('sos-message-input').value.trim();
@@ -326,6 +354,8 @@ export function initFeedTab(currentUser, userData, classifierMap) {
                     }
                 }
 
+                const fullTitle = `${selectedCategory.label}: ${titleText}`;
+
                 const postRef = db.collection("posts").doc();
                 await postRef.set({
                     id: postRef.id,
@@ -333,8 +363,10 @@ export function initFeedTab(currentUser, userData, classifierMap) {
                     userName: userData?.name || "Ūkininkas",
                     phone: cleanPhone,
                     email: userData?.email || currentUser.email || "",
-                    requiredMachineId: selectedTechObj.id,
-                    requiredMachineName: selectedTechObj.name,
+                    sosCategoryId: selectedCategory.id,
+                    sosCategoryLabel: selectedCategory.label,
+                    requiredMachineId: selectedCategory.id,
+                    requiredMachineName: fullTitle,
                     message: msg,
                     fulfilled: false,
                     location: new firebase.firestore.GeoPoint(postLat, postLon),
@@ -343,19 +375,15 @@ export function initFeedTab(currentUser, userData, classifierMap) {
                 });
 
                 form.reset();
-                selectedTechObj = null;
-                cachedTechUsers = [];
-                updateRecipientsCountUI();
-                toggleForm();
-
-                showBottomToast("SOS pagalbos skelbimas sėkmingai išsiųstas kaimynams! 🚨");
+                closeSosModal();
+                showBottomToast("Pranešimas sėkmingai išsiųstas kaimynams! 📢");
 
             } catch (err) {
-                console.error("Klaida siunčiant SOS:", err);
-                showBottomToast("Nepavyko išsiųsti SOS: " + err.message, "error");
+                console.error("Klaida siunčiant pranešimą:", err);
+                showBottomToast("Nepavyko išsiųsti pranešimo: " + err.message, "error");
             } finally {
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = `<span>🚨</span> SIŲSTI SOS PRANEŠIMĄ KAIMYNAMS`;
+                submitBtn.innerHTML = `<span>📢</span> <span>Siųsti pranešimą kaimynams</span>`;
             }
         };
     }
@@ -376,11 +404,8 @@ function listenToFeedPosts(currentUser, userData, classifierMap) {
             const garageLat = userData?.garageLat || 0;
             const garageLon = userData?.garageLon || 0;
             const notifDist = userData?.notificationDistance || 50;
-            const owned = userData?.ownedTech || [];
             const currentUserId = currentUser ? currentUser.uid : null;
-            
-            // 🌟 Patikriname, ar prisijungęs vartotojas yra administratorius
-            const isAdmin = userData?.role === 'admin';
+            const isAdmin = userData?.role === 'admin' || currentUser?.email === 'petrasmo@gmail.com';
 
             let renderedCount = 0;
 
@@ -397,69 +422,65 @@ function listenToFeedPosts(currentUser, userData, classifierMap) {
                     isWithinDist = (distKm <= notifDist) && (distKm <= postRadius);
                 }
 
-                const matchesTech = owned.includes(post.requiredMachineId);
-                
-                // 🌟 Jeigu tai administratorius, rodomi absoliučiai visi skelbimai be jokių apribojimų!
-                const shouldShow = isAdmin || !currentUser || isMyPost || (matchesTech && isWithinDist) || (!garageLat);
+                const shouldShow = isAdmin || !currentUser || isMyPost || isWithinDist || (!garageLat);
 
                 if (shouldShow) {
                     renderedCount++;
-                    const machineTitle = (classifierMap && classifierMap[post.requiredMachineId]) 
-                        ? classifierMap[post.requiredMachineId] 
-                        : (post.requiredMachineName || "Technika");
+                    const postTitle = post.requiredMachineName
+                        || (classifierMap && classifierMap[post.requiredMachineId])
+                        || "Pagalba laukuose";
                     const cleanMessage = (post.message || '').replace("(lokacija garaze)", "").trim();
-                    const dateStr = post.timestamp ? new Date(post.timestamp.toDate()).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '';
+                    const dateStr = post.timestamp ? new Date(post.timestamp.toDate()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
 
-                    // 🌟 Administratorius mato trynimo mygtuką prie bet kurio skelbimo
                     const canDelete = isMyPost || isAdmin;
 
                     const card = document.createElement('div');
-                    card.className = `p-6 md:p-7 rounded-2xl border transition w-full ${
-                        isMyPost 
-                        ? 'bg-myPostBg border-tractorPrimary shadow-xl shadow-tractorPrimary/10 ring-1 ring-tractorPrimary' 
-                        : 'bg-tractorSurface border-tractorBorder shadow-md hover:border-slate-500'
+                    card.className = `p-5 md:p-6 rounded-2xl border transition w-full ${
+                        isMyPost
+                            ? 'bg-myPostBg border-tractorPrimary shadow-lg ring-1 ring-tractorPrimary'
+                            : 'bg-tractorBg border-tractorBorder shadow-sm hover:border-tractorPrimary/60'
                     }`;
 
                     card.innerHTML = `
-                        <div class="space-y-4">
-                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-tractorBorder/70 pb-4">
+                        <div class="space-y-3.5">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-tractorBorder/70 pb-3.5">
                                 <div>
                                     ${isMyPost ? `<span class="text-xs font-black uppercase text-tractorPrimaryLight tracking-widest block mb-1">Mano skelbimas</span>` : ''}
-                                    ${isAdmin && !isMyPost ? `<span class="text-xs font-black uppercase text-amber-400 tracking-widest block mb-1">🛡️ Admin peržiūra</span>` : ''}
-                                    <h3 class="text-xl md:text-2xl font-bold text-white tracking-wide">${machineTitle}</h3>
-                                    ${distKm !== null ? `<p class="text-xs md:text-sm font-bold text-green-400 mt-0.5">📍 ~${distKm} km nuo jūsų garažo</p>` : ''}
+                                    ${isAdmin && !isMyPost ? `<span class="text-xs font-black uppercase text-amber-500 tracking-widest block mb-1">🛡️ Admin peržiūra</span>` : ''}
+                                    <h3 class="text-lg md:text-xl font-bold tracking-wide" style="color: var(--text-main);">${postTitle}</h3>
+                                    ${distKm !== null ? `<p class="text-xs font-bold text-green-500 mt-0.5">📍 ~${distKm} km nuo jūsų garažo</p>` : ''}
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2">
                                     ${!isMyPost && post.phone ? `
-                                        <a href="tel:${post.phone}" class="h-10 px-5 bg-tractorPrimary hover:bg-tractorPrimaryHover rounded-xl flex items-center gap-2 text-white text-xs md:text-sm font-bold shadow-lg shadow-tractorPrimary/20 transition">
+                                        <a href="tel:${post.phone}" class="h-10 px-4 bg-tractorPrimary hover:bg-tractorPrimaryHover rounded-xl flex items-center gap-2 text-white text-xs font-bold shadow transition">
                                             <span>📞</span> Skambinti ūkininkui
                                         </a>
                                     ` : ''}
                                     ${!isMyPost && post.email ? `
-                                        <a href="mailto:${post.email}" class="h-10 px-4 bg-tractorBg hover:bg-zinc-800 border border-tractorBorder rounded-xl flex items-center gap-2 text-slate-200 text-xs md:text-sm font-bold transition">
+                                        <a href="mailto:${post.email}" class="h-10 px-4 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-xl flex items-center gap-2 text-xs font-bold transition" style="color: var(--text-main);">
                                             <span>✉️</span> El. paštas
                                         </a>
                                     ` : ''}
                                     ${canDelete ? `
-                                    <button data-delete-id="${post.id}" class="btn-delete-post h-10 px-4 bg-slate-800 hover:bg-red-700 border border-tractorBorder rounded-xl flex items-center gap-1.5 text-xs font-bold shadow-sm transition cursor-pointer" style="color: #ffffff !important;">
-    <span>🗑️</span> <span style="color: #ffffff !important;">Ištrinti skelbimą</span>
-</button>
+                                    <button data-delete-id="${post.id}" class="btn-delete-post h-10 px-4 bg-red-500/15 hover:bg-red-600 border border-red-500/30 text-red-500 hover:text-white rounded-xl flex items-center gap-1.5 text-xs font-bold transition cursor-pointer">
+                                        <span>🗑️</span> <span>Ištrinti</span>
+                                    </button>
                                     ` : ''}
                                 </div>
                             </div>
 
-                            <div class="bg-tractorBg/90 p-4 md:p-5 rounded-xl border border-tractorBorder/60">
-                                <p class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Situacija / Aprašymas:</p>
-                                <p class="text-sm md:text-base text-slate-100 leading-relaxed">${cleanMessage}</p>
+                            <div class="bg-tractorSurface p-4 rounded-xl border border-tractorBorder/60">
+                                <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Situacija / Aprašymas:</p>
+                                <p class="text-xs md:text-sm leading-relaxed" style="color: var(--text-main);">${cleanMessage}</p>
                             </div>
 
-                            <div class="flex flex-wrap justify-between items-center gap-2 text-xs md:text-sm text-slate-400 pt-1">
+                            <div class="flex flex-wrap justify-between items-center gap-2 text-xs text-slate-400 pt-0.5">
                                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <span>Ūkininkas: <strong class="text-white font-semibold">${post.userName || 'Ūkininkas'}</strong></span>
-                                    ${post.phone ? `<span class="text-slate-300">📞 ${post.phone}</span>` : ''}
-                                    ${post.email ? `<span class="text-slate-300">✉️ ${post.email}</span>` : ''}
+                                    <span>Ūkininkas: <strong class="font-semibold" style="color: var(--text-main);">${post.userName || 'Ūkininkas'}</strong></span>
+                                    ${post.phone ? `<span>📞 ${post.phone}</span>` : ''}
+                                    ${post.email ? `<span>✉️ ${post.email}</span>` : ''}
                                 </div>
-                                <span class="bg-tractorBg px-3 py-1 rounded-lg border border-tractorBorder text-slate-300 font-medium">🕒 ${dateStr}</span>
+                                <span class="bg-tractorSurface px-3 py-1 rounded-lg border border-tractorBorder font-medium">🕒 ${dateStr}</span>
                             </div>
                         </div>
                     `;
@@ -470,10 +491,10 @@ function listenToFeedPosts(currentUser, userData, classifierMap) {
             document.querySelectorAll('.btn-delete-post').forEach(btn => {
                 btn.onclick = () => {
                     const id = btn.getAttribute('data-delete-id');
-                    showDialog("Šalinimas", "Ar tikrai norite pašalinti šį SOS skelbimą?", "🗑️", async () => {
+                    showDialog("Šalinimas", "Ar tikrai norite pašalinti šį skelbimą?", "🗑️", async () => {
                         try {
                             await db.collection("posts").doc(id).delete();
-                            showBottomToast("SOS skelbimas sėkmingai pašalintas.", "info");
+                            showBottomToast("Skelbimas sėkmingai pašalintas.", "info");
                         } catch (err) {
                             console.error("Klaida trinant skelbimą:", err);
                             showBottomToast("Nepavyko pašalinti skelbimo.", "error");
@@ -484,10 +505,10 @@ function listenToFeedPosts(currentUser, userData, classifierMap) {
 
             if (renderedCount === 0) {
                 listEl.innerHTML = `
-                    <div class="bg-tractorSurface border border-tractorBorder p-12 rounded-2xl text-center space-y-3 w-full">
-                        <span class="text-5xl block">🌾</span>
-                        <h4 class="font-bold text-white text-lg">Šiuo metu pagalbos prašymų nėra</h4>
-                        <p class="text-sm text-slate-400 max-w-md mx-auto">Kai aplinkiniams ūkininkams prireiks jūsų turimos technikos, skelbimai atsiras čia.</p>
+                    <div class="bg-tractorBg border border-tractorBorder p-10 rounded-2xl text-center space-y-2 w-full">
+                        <span class="text-4xl block">🌾</span>
+                        <h4 class="font-bold text-base" style="color: var(--text-main);">Šiuo metu pranešimų nėra</h4>
+                        <p class="text-xs text-slate-400 max-w-md mx-auto">Kai aplinkiniams ūkininkams prireiks pagalbos ar norės pakviesti jūsų nurodytu spinduliu, skelbimai atsiras čia.</p>
                     </div>
                 `;
             }

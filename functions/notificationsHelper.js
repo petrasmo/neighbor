@@ -40,11 +40,11 @@ async function checkAndSendDieselAlerts(db, admin, dieselDataArray) {
 
     const stateRef = db.collection("system_state").doc("diesel_tracker");
     const stateDoc = await stateRef.get();
-    
+
     let yesterdayAvg = stateDoc.exists ? stateDoc.data().lastAvgPrice : todayAvg;
     const changePercent = ((todayAvg - yesterdayAvg) / yesterdayAvg) * 100;
 
-    await stateRef.set({ 
+    await stateRef.set({
         lastAvgPrice: todayAvg,
         lastUpdated: admin.firestore.FieldValue.serverTimestamp()
     }, { merge: true });
@@ -69,7 +69,7 @@ async function checkAndSendNmaAlerts(db, admin) {
 
     const alertMessages = [];
     const checkDays = (dStr, name) => {
-        const d = new Date(dStr); d.setHours(0,0,0,0);
+        const d = new Date(dStr); d.setHours(0, 0, 0, 0);
         if (Math.round((d - today) / (1000 * 60 * 60 * 24)) === 5) {
             alertMessages.push({ title: `⚠️ NMA Priminimas: Liko 5 dienos!`, body: `${name} terminas: ${dStr}.` });
         }
@@ -80,7 +80,7 @@ async function checkAndSendNmaAlerts(db, admin) {
 }
 
 /**
- * 4. ŽIEMKENČIŲ PAVOJUS (Šaltis, Antarktida, Plikšalis, Pelėsis, Ledo pluta)
+ * 4. ŽIEMKENČIŲ PAVOJUS (Šaltis, Plikšalis, Pelėsis, Ledo pluta)
  */
 async function checkAndSendWinterDanger(db, admin, user, fieldData) {
     if (!user.notificationPreferences?.winterDanger) return;
@@ -112,9 +112,9 @@ async function checkAndSendTsumAlert(db, admin, user, fieldData) {
 
     const target = (fieldData.crop || "").toLowerCase().includes("raps") ? 250 : 200;
     if (fieldData.currentSum >= target && fieldData.currentSum < (target + 15)) {
-        await sendToSubscribers(db, admin, "tSumStart", [{ 
-            title: `🌱 Pavasario vegetacijos startas: „${fieldData.name}“`, 
-            body: `Pasiekta N1 tręšimo riba (${Math.round(fieldData.currentSum)}°C)! Laikas pirmajam salietros tręšimui.` 
+        await sendToSubscribers(db, admin, "tSumStart", [{
+            title: `🌱 Pavasario vegetacijos startas: „${fieldData.name}“`,
+            body: `Pasiekta N1 tręšimo riba (${Math.round(fieldData.currentSum)}°C)! Laikas pirmajam salietros tręšimui.`
         }], [user.userId]);
     }
 }
@@ -124,21 +124,15 @@ async function checkAndSendTsumAlert(db, admin, user, fieldData) {
  */
 async function checkAndSendHailAlerts(db, admin, user, weatherCode) {
     if ((weatherCode === 96 || weatherCode === 99) && user.notificationPreferences?.hailWarning) {
-        await sendToSubscribers(db, admin, "hailWarning", [{ 
-            title: "🧊 KRUŠOS PAVOJUS!", 
-            body: "Prognozuojama kruša jūsų ūkio zonoje. Apsaugokite techniką ir automobilius!" 
+        await sendToSubscribers(db, admin, "hailWarning", [{
+            title: "🧊 KRUŠOS PAVOJUS!",
+            body: "Prognozuojama kruša jūsų ūkio zonoje. Apsaugokite techniką ir automobilius!"
         }], [user.userId]);
     }
 }
 
 /**
  * 🌟 7. SENTINEL-2 PRASKRIDIMAS VIRŠ ŪKIO BAZĖS (GARAŽO)
- * Suformuojamas ~150x150 m kvadratėlis aplink bazę, užklausiamas GEE ir išsiunčiamas FCM pranešimas.
- */
-/**
- * 🌟 7. SENTINEL-2 PRASKRIDIMAS VIRŠ ŪKIO BAZĖS (GARAŽO)
- * Tikrinamas TIK per Google Earth Engine (GEE).
- * JOKIO NDVI SKAIČIAVIMO – tik praskridimo data ir debesuotumas!
  */
 async function checkAndSendGarageSatPass(db, admin) {
     console.log("🛰️ Tikrinamas Google Earth Engine (GEE) Sentinel-2 praskridimas virš ūkio bazių...");
@@ -161,7 +155,6 @@ async function checkAndSendGarageSatPass(db, admin) {
             continue;
         }
 
-        // Kvadratėlis (~100x100 m) aplink ūkio bazę
         const offsetLat = 0.0008;
         const offsetLng = 0.0014;
         const squarePolygon = [
@@ -175,10 +168,9 @@ async function checkAndSendGarageSatPass(db, admin) {
         try {
             console.log(`📡 Užklausa į Google Earth Engine dėl vartotojo ${user.name || user.userId} bazės...`);
 
-            // Standartinė užklausa į GEE – paima naujausią nedebesuotą kadrą
             const response = await axios.post(GEE_URL, {
                 coords: squarePolygon
-            }, { 
+            }, {
                 timeout: 25000,
                 headers: { "Content-Type": "application/json" }
             });
@@ -189,12 +181,7 @@ async function checkAndSendGarageSatPass(db, admin) {
                 continue;
             }
 
-            const satDate = String(data.satDate).trim(); // pvz., "10-07"
-
-            // 🌟 PATAISYTA DUBLIAVIMO APSAUGA:
-            // Tikriname TIK pagal vartotojo ID ir kadro datą (BE šiandienos datos).
-            // Apie kadrą "10-07" bus pranešta TIK 1 KARTĄ.
-            // Kai ateityje atsiras naujas kadras (pvz., "10-14"), apie jį iškart praneš!
+            const satDate = String(data.satDate).trim();
             const safeSatDate = satDate.replace(/[^a-zA-Z0-9_-]/g, "_");
             const trackerDocId = `gee_pass_${user.userId}_${safeSatDate}`;
             const trackerRef = db.collection("system_state").doc(trackerDocId);
@@ -205,7 +192,6 @@ async function checkAndSendGarageSatPass(db, admin) {
                 continue;
             }
 
-            // Švari, profesionali žinutė be klaidų
             const title = "🛰️ Sentinel-2 praskrido virš Jūsų ūkio!";
             const body = `Užfiksuotas naujausias giedras palydovo kadras: ${satDate}.`;
 
@@ -214,8 +200,8 @@ async function checkAndSendGarageSatPass(db, admin) {
                 await admin.messaging().sendEachForMulticast({
                     tokens: tokens,
                     notification: { title, body },
-                    data: { 
-                        title, 
+                    data: {
+                        title,
                         body,
                         click_action: "https://jurgisagro.com/?tab=2"
                     },
@@ -234,7 +220,6 @@ async function checkAndSendGarageSatPass(db, admin) {
                 console.log(`✅ Google Earth Engine pranešimas sėkmingai išsiųstas (${user.name}): data: ${satDate}.`);
             }
 
-            // Įrašome į Firestore, kad apie šį kadrą jau pranešta
             await trackerRef.set({
                 userId: user.userId,
                 satDate: satDate,
@@ -254,10 +239,8 @@ async function checkAndSendGarageSatPass(db, admin) {
 async function checkAndSendFieldAndWeatherAlerts(db, admin) {
     console.log("🌾 Vykdomas visų ūkio laukų, orų ir palydovų skenavimas...");
 
-    // 1. Tikriname Sentinel-2 praskridimą virš ūkio bazės
     await checkAndSendGarageSatPass(db, admin);
 
-    // 2. Tikriname laukų orus ir pavojus
     const usersSnap = await db.collection("users").get();
 
     for (const uDoc of usersSnap.docs) {
@@ -316,6 +299,77 @@ async function checkAndSendFieldAndWeatherAlerts(db, admin) {
     }
 }
 
+function calcGeoDistKm(lat1, lon1, lat2, lon2) {
+    const R = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
+ * 🚨 9. SOS PAGALBOS PRANEŠIMAS KAIMYNAMS (be technikos tikrinimo – pagal spindulį ir sosAlerts varnelę)
+ */
+async function sendSosPostNotifications(db, admin, post) {
+    if (!post || !post.location) return 0;
+
+    const pLat = Number(post.location.latitude ?? post.location._latitude);
+    const pLon = Number(post.location.longitude ?? post.location._longitude);
+    if (!Number.isFinite(pLat) || !Number.isFinite(pLon)) return 0;
+
+    const postRadius = parseFloat(post.radius) || 20;
+    const usersSnap = await db.collection("users").get();
+    const targetTokens = [];
+
+    usersSnap.forEach((doc) => {
+        const u = doc.data();
+        const uid = u.userId || doc.id;
+        if (post.userId && uid === post.userId) return;
+
+        const prefs = u.notificationPreferences || {};
+        if (prefs.enabled !== true || prefs.sosAlerts !== true) return;
+
+        const uLat = parseFloat(u.garageLat);
+        const uLon = parseFloat(u.garageLon);
+        if (!uLat || !uLon || isNaN(uLat) || isNaN(uLon)) return;
+
+        const distKm = calcGeoDistKm(pLat, pLon, uLat, uLon);
+        const userMaxDist = parseFloat(u.notificationDistance) || 50;
+
+        if (distKm <= postRadius && distKm <= userMaxDist) {
+            const tokens = u.fcmTokens || (u.fcmToken ? [u.fcmToken] : []);
+            tokens.forEach((t) => {
+                if (t && !targetTokens.includes(t)) targetTokens.push(t);
+            });
+        }
+    });
+
+    if (targetTokens.length === 0) return 0;
+
+    const title = `🚨 SOS Pagalba: ${post.requiredMachineName || "Laukuose"}`;
+    const body = `${post.userName || "Ūkininkas"}: ${(post.message || "").slice(0, 120)}`;
+
+    await admin.messaging().sendEachForMulticast({
+        tokens: targetTokens,
+        notification: { title, body },
+        data: { title, body, click_action: "https://jurgisagro.com/sos-pagalba" },
+        webpush: {
+            notification: {
+                title,
+                body,
+                icon: "https://jurgisagro.com/logo.png",
+                badge: "https://jurgisagro.com/logo.png",
+                vibrate: [300, 100, 300, 100, 300],
+            },
+            fcmOptions: { link: "https://jurgisagro.com/sos-pagalba" },
+        },
+    });
+
+    return targetTokens.length;
+}
+
 /**
  * 🌟 BENDRA SIUNTIMO FUNKCIJA
  */
@@ -332,7 +386,7 @@ async function sendToSubscribers(db, admin, topicKey, messagesArray, userIds = n
     usersSnap.forEach(doc => {
         const data = doc.data ? doc.data() : doc;
         const prefs = data.notificationPreferences || {};
-        
+
         if (prefs.enabled !== false && prefs[topicKey] === true) {
             const tokens = data.fcmTokens || (data.fcmToken ? [data.fcmToken] : []);
             tokens.forEach(t => { if (t && !targetTokens.includes(t)) targetTokens.push(t); });
@@ -349,9 +403,9 @@ async function sendToSubscribers(db, admin, topicKey, messagesArray, userIds = n
                     title: msg.title,
                     body: msg.body
                 },
-                data: { 
-                    title: msg.title, 
-                    body: msg.body 
+                data: {
+                    title: msg.title,
+                    body: msg.body
                 },
                 webpush: {
                     notification: {
@@ -372,13 +426,14 @@ async function sendToSubscribers(db, admin, topicKey, messagesArray, userIds = n
     }
 }
 
-module.exports = { 
-    checkAndSendMatifAlerts, 
-    checkAndSendDieselAlerts, 
-    checkAndSendNmaAlerts, 
-    checkAndSendWinterDanger, 
-    checkAndSendTsumAlert, 
-    checkAndSendHailAlerts, 
+module.exports = {
+    checkAndSendMatifAlerts,
+    checkAndSendDieselAlerts,
+    checkAndSendNmaAlerts,
+    checkAndSendWinterDanger,
+    checkAndSendTsumAlert,
+    checkAndSendHailAlerts,
     checkAndSendGarageSatPass,
-    checkAndSendFieldAndWeatherAlerts
+    checkAndSendFieldAndWeatherAlerts,
+    sendSosPostNotifications
 };
