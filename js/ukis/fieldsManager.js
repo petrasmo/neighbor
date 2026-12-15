@@ -19,13 +19,39 @@ let currentMapCoords = { lat: 56.1955, lng: 24.2805 };
 let cachedUserData = null;
 
 let isNewFieldMode = false;
-let isManualOnlyMode = false; // 🌟 Apsauga: jei pasirinko „Brėšiu pats“, automatinė NMA paieška nebeblokuoja
+let isManualOnlyMode = false; // 🌟 Apsauga: jei pasirinko „Brėšiu pats“ arba spaudžia už LT ribų
 let pendingNewFieldCoords = [];
 let pendingNewAreaHa = 0;
 let pendingDetectedRegion = null;
 let pendingRealNdvi = null;
 let pendingRealSatDate = null;
 let pendingRealScore = null;
+
+// 🇱🇹 Lietuvos sienų kontūras ([lat, lng]) – tiksliai atskiria LT nuo LV, PL, BY, RU ir likusio pasaulio
+const LITHUANIA_BORDER_POLY = [
+    [56.08, 21.05], // Šventoji / Būtingė
+    [56.34, 21.50], // Skuodas
+    [56.40, 22.15], // Mažeikiai
+    [56.41, 23.25], // Joniškis / Žagarė
+    [56.34, 23.95], // Pakruojis / Pasvalys Š
+    [56.48, 24.88], // Biržai Š
+    [56.25, 25.60], // Rokiškis ŠR
+    [55.70, 26.70], // Zarasai / Visaginas
+    [55.28, 26.87], // Tverečius R
+    [54.90, 26.15], // Švenčionys
+    [54.50, 25.75], // Medininkai
+    [54.15, 25.70], // Dieveniškės
+    [54.15, 24.90], // Eišiškės
+    [53.88, 24.50], // Varėna / Musteika P
+    [53.92, 23.70], // Druskininkai / Kapčiamiestis
+    [54.12, 23.35], // Lazdijai
+    [54.37, 22.70], // Vištytis
+    [54.78, 22.85], // Kybartai
+    [55.08, 22.25], // Jurbarkas / Pagėgiai
+    [55.25, 21.35], // Šilutė / Rusnė
+    [55.27, 20.92], // Nida V
+    [55.72, 21.05]  // Klaipėda
+];
 
 export function getSelectedFieldId() { return selectedFieldId; }
 export function getUserFieldsList() { return userFieldsList; }
@@ -40,6 +66,40 @@ function isPointInPoly(pt, vs) {
         if (intersect) inside = !inside;
     }
     return inside;
+}
+
+function isPointInsideLithuania(lat, lng) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+    // Greitas išankstinis patikrinimas (bounding box)
+    if (lat < 53.85 || lat > 56.50 || lng < 20.90 || lng > 26.90) return false;
+    return isPointInPoly([lat, lng], LITHUANIA_BORDER_POLY);
+}
+
+// 🛰️ Bendra GEE NDVI skaičiavimo funkcija (veikia tiek NMA, tiek ranka apibrėžtiems laukams visame pasaulyje)
+async function fetchFieldNdviFromGee(cleanCoords) {
+    let realNdvi = null;
+    let realScore = null;
+    let realSatDate = "Laukiama palydovo...";
+
+    try {
+        const satResponse = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/calculate-field-ndvi-gee", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ coords: cleanCoords })
+        });
+        if (satResponse.ok) {
+            const satData = await satResponse.json();
+            if (satData && satData.success) {
+                realNdvi = satData.ndvi;
+                realScore = satData.score;
+                realSatDate = satData.satDate;
+            }
+        }
+    } catch (satErr) {
+        console.warn("GEE užklausos klaida:", satErr);
+    }
+
+    return { realNdvi, realScore, realSatDate };
 }
 
 export async function initFieldsManager(currentUser, userData) {
@@ -153,8 +213,15 @@ function setupFieldEvents(currentUser) {
                 const areaHa = calculatePolygonAreaHa(points);
                 const cleanCoords = points.map(p => ({ lat: p.lat, lng: p.lng }));
 
+                if (helperBanner) helperBanner.classList.add('hidden');
                 if (processingIndicator) processingIndicator.classList.remove('hidden');
-                const reg = await getDistrictFromCoords(cleanCoords[0].lat, cleanCoords[0].lng);
+
+                // Lygiagrečiai nustatome regioną ir skaičiuojame tikrą Sentinel-2 NDVI per Google Earth Engine!
+                const [reg, geeData] = await Promise.all([
+                    getDistrictFromCoords(cleanCoords[0].lat, cleanCoords[0].lng).catch(() => null),
+                    fetchFieldNdviFromGee(cleanCoords)
+                ]);
+
                 if (processingIndicator) processingIndicator.classList.add('hidden');
                 
                 stopDrawing();
@@ -168,9 +235,9 @@ function setupFieldEvents(currentUser) {
                     crop: "",
                     region: reg,
                     coords: cleanCoords,
-                    ndvi: null,
-                    score: null,
-                    satDate: "Nenustatyta"
+                    ndvi: geeData.realNdvi,
+                    score: geeData.realScore,
+                    satDate: geeData.realSatDate
                 });
             };
         }
@@ -187,10 +254,21 @@ function setupFieldEvents(currentUser) {
         }
     }, 200);
 
-    // TAŠKO PASPAUDIMAS: NMA TINKLELIS PER GOOGLE CLOUD
+    // TAŠKO PASPAUDIMAS: LT -> NMA TINKLELIS, UŽ LT RIBŲ -> IŠKARTO RANKINIS TAŠKAS
     setFirstPointCallback(async (latLng) => {
         // 🌟 Jei vartotojas pasirinko „Brėšiu pats“, automatinės paieškos nebevykdome
         if (isManualOnlyMode) return;
+
+        // 🌍 Jei paspausta UŽ Lietuvos ribų – NMA ribų neieškome, taškas jau padėtas, tęsiame rankinį braižymą!
+        if (!isPointInsideLithuania(latLng.lat, latLng.lng)) {
+            isManualOnlyMode = true;
+            if (processingIndicator) processingIndicator.classList.add('hidden');
+            if (helperBanner) {
+                helperBanner.classList.remove('hidden');
+                helperBanner.innerHTML = `✏️ <strong>Rankinis braižymas:</strong> Dėkite taškus aplink lauko ribas. Baigę spauskite žalią <strong>✓</strong> – NDVI bus apskaičiuotas automatiškai.`;
+            }
+            return;
+        }
 
         if (processingIndicator) processingIndicator.classList.remove('hidden');
         if (helperBanner) helperBanner.classList.add('hidden');
@@ -221,30 +299,10 @@ function setupFieldEvents(currentUser) {
             drawExternalPolygon(cleanCoords);
             stopDrawing();
 
-            const reg = await getDistrictFromCoords(cleanCoords[0].lat, cleanCoords[0].lng);
-
-            // Užklausa į Google Earth Engine dėl šio lauko NDVI
-            let realNdvi = null;
-            let realScore = null;
-            let realSatDate = "Laukiama palydovo...";
-
-            try {
-                const satResponse = await fetch("https://us-central1-neighborpm-b9968.cloudfunctions.net/calculate-field-ndvi-gee", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ coords: cleanCoords })
-                });
-                if (satResponse.ok) {
-                    const satData = await satResponse.json();
-                    if (satData && satData.success) {
-                        realNdvi = satData.ndvi;
-                        realScore = satData.score;
-                        realSatDate = satData.satDate;
-                    }
-                }
-            } catch (satErr) {
-                console.warn("GEE užklausos klaida:", satErr);
-            }
+            const [reg, geeData] = await Promise.all([
+                getDistrictFromCoords(cleanCoords[0].lat, cleanCoords[0].lng).catch(() => null),
+                fetchFieldNdviFromGee(cleanCoords)
+            ]);
 
             if (processingIndicator) processingIndicator.classList.add('hidden');
 
@@ -256,9 +314,9 @@ function setupFieldEvents(currentUser) {
                 crop: "",
                 region: reg,
                 coords: cleanCoords,
-                ndvi: realNdvi,
-                score: realScore,
-                satDate: realSatDate
+                ndvi: geeData.realNdvi,
+                score: geeData.realScore,
+                satDate: geeData.realSatDate
             });
 
         } catch (err) {
@@ -296,6 +354,10 @@ function setupFieldEvents(currentUser) {
             const fieldDocRef = db.collection("user_fields").doc();
             const fieldId = fieldDocRef.id;
 
+            const firstPt = pendingNewFieldCoords[0];
+            const isInLt = firstPt ? isPointInsideLithuania(firstPt.lat, firstPt.lng) : true;
+            const resolvedRegion = pendingDetectedRegion || (isInLt ? "Lietuva" : "Tarptautinis");
+
             await fieldDocRef.set({
                 id: fieldId,
                 userId: currentUser.uid,
@@ -303,7 +365,7 @@ function setupFieldEvents(currentUser) {
                 fieldBlockNumber: blockNumber,
                 areaHa: pendingNewAreaHa,
                 crop: crop,
-                region: pendingDetectedRegion,
+                region: resolvedRegion,
                 inLeague: inLeague,
                 ndvi: pendingRealNdvi,
                 score: pendingRealScore,
@@ -319,7 +381,7 @@ function setupFieldEvents(currentUser) {
                     userId: currentUser.uid,
                     fieldName: name,
                     crop: crop,
-                    region: pendingDetectedRegion || "Lietuva",
+                    region: resolvedRegion,
                     areaHa: pendingNewAreaHa,
                     coords: pendingNewFieldCoords,
                     ndvi: pendingRealNdvi,
@@ -360,7 +422,6 @@ function setupFieldEvents(currentUser) {
                     updatedAt: new Date()
                 }, { merge: true });
             } else {
-                // Jeigu išjungė dalyvavimą lygoje arba pasėlis arimas – pašaliname iš lygos balų
                 await db.collection("league_scores").doc(selectedFieldId).delete().catch(() => {});
             }
 
@@ -375,7 +436,6 @@ function setupFieldEvents(currentUser) {
             e.preventDefault();
 
             if (isNewFieldMode) {
-                // Uždaryti langą ir įjungti rankinį braižymą be NMA perėmimo
                 editModal?.classList.add('hidden');
                 isManualOnlyMode = true;
                 pendingNewFieldCoords = [];
@@ -394,11 +454,7 @@ function setupFieldEvents(currentUser) {
                 showDialog("Trinti lauką?", `Ar tikrai norite pašalinti lauką „${field.name}“?`, "🗑️", async () => {
                     try {
                         editModal?.classList.add('hidden');
-                        
-                        // 1. Ištriname iš pagrindinės user_fields kolekcijos
                         await db.collection("user_fields").doc(targetId).delete();
-                        
-                        // 2. 🌟 Taip pat ištriname ir iš Pasėlių lygos (league_scores), kad neliktų vaiduoklių
                         await db.collection("league_scores").doc(targetId).delete().catch(() => {});
 
                         selectedFieldId = null;
@@ -442,7 +498,6 @@ function openUnifiedFieldPassportModal({ isNew, name, block, areaHa, crop, regio
     if (notesInp) notesInp.value = notes || '';
     if (leagueCb) leagueCb.checked = true;
 
-    // 🌟 Naujam laukui pasėlis visada privalomas ir neparinktas iš anksto
     if (cropSel) {
         cropSel.value = crop || "";
         if (!crop) cropSel.selectedIndex = 0;
