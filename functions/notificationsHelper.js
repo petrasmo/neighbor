@@ -3,6 +3,202 @@ const axios = require("axios");
 
 const GEE_URL = "https://us-central1-neighborpm-b9968.cloudfunctions.net/calculate-field-ndvi-gee";
 
+function isWinterCrop(cropName) {
+    const c = (cropName || "").toLowerCase().trim();
+    if (!c) return false;
+    if (c.includes("vasarin")) return false;
+    return (
+        c.includes("žiemin") ||
+        c.includes("ziemin") ||
+        c.includes("rugiai") ||
+        c.includes("kvietrug") ||
+        c === "rapsai" ||
+        c === "rapsas"
+    );
+}
+
+function getTodayVilniusStr() {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Vilnius",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(new Date());
+    const obj = {};
+    parts.forEach(p => { obj[p.type] = p.value; });
+    return `${obj.year}-${obj.month}-${obj.day}`;
+}
+
+/**
+ * Tikra 60 dienų Open-Meteo analizė (ta pati logika kaip ir portalo radare)
+ */
+async function analyzeFieldWeather60d(lat, lng, weatherCache) {
+    const key = `${lat.toFixed(2)}_${lng.toFixed(2)}`;
+    if (weatherCache[key]) return weatherCache[key];
+
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,soil_temperature_0cm,soil_temperature_6cm,snow_depth,weather_code&hourly=temperature_2m,rain,snow_depth,soil_temperature_0cm,soil_temperature_6cm&past_days=60&forecast_days=1&timezone=Europe%2FVilnius`;
+    const wRes = await axios.get(url, { timeout: 10000 });
+    const data = wRes.data || {};
+    const current = data.current || {};
+    const hourly = data.hourly || {};
+
+    const currentTimeStr = current.time || "";
+    const times = hourly.time || [];
+    const temps = hourly.temperature_2m || [];
+    const rains = hourly.rain || [];
+    const snows = hourly.snow_depth || [];
+    const soil0s = hourly.soil_temperature_0cm || [];
+    const soil6s = hourly.soil_temperature_6cm || [];
+
+    const dailyMap = new Map();
+    let latestValidSnowM = null;
+
+    for (let i = 0; i < times.length; i++) {
+        const t = times[i];
+        if (currentTimeStr && t > currentTimeStr) break;
+
+        const dayKey = t.slice(0, 10);
+        if (!dailyMap.has(dayKey)) {
+            dailyMap.set(dayKey, {
+                date: dayKey,
+                snowSumCm: 0,
+                snowCount: 0,
+                maxSnowCm: 0,
+                soil6Sum: 0,
+                soil6Count: 0,
+                soil0Sum: 0,
+                soil0Count: 0,
+                airSum: 0,
+                airCount: 0,
+                maxAirTemp: -999,
+                minAirTemp: 999,
+                rainSum: 0
+            });
+        }
+
+        const d = dailyMap.get(dayKey);
+
+        const snowM = snows[i];
+        if (typeof snowM === "number" && !Number.isNaN(snowM)) {
+            const sCm = Math.max(0, snowM * 100);
+            d.snowSumCm += sCm;
+            d.snowCount++;
+            if (sCm > d.maxSnowCm) d.maxSnowCm = sCm;
+            latestValidSnowM = snowM;
+        }
+
+        const s6 = soil6s[i];
+        if (typeof s6 === "number" && !Number.isNaN(s6)) {
+            d.soil6Sum += s6;
+            d.soil6Count++;
+        }
+
+        const s0 = soil0s[i];
+        if (typeof s0 === "number" && !Number.isNaN(s0)) {
+            d.soil0Sum += s0;
+            d.soil0Count++;
+        }
+
+        const air = temps[i];
+        if (typeof air === "number" && !Number.isNaN(air)) {
+            d.airSum += air;
+            d.airCount++;
+            if (air > d.maxAirTemp) d.maxAirTemp = air;
+            if (air < d.minAirTemp) d.minAirTemp = air;
+        }
+
+        const r = rains[i];
+        if (typeof r === "number" && !Number.isNaN(r)) {
+            d.rainSum += Math.max(0, r);
+        }
+    }
+
+    const days = Array.from(dailyMap.values());
+    const last14Days = days.slice(-14);
+
+    // 1. Sniego pelėsio dienos per paskutines 60 d.
+    const hasRecentSnow = last14Days.some(d => d.snowCount > 0 && (d.snowSumCm / d.snowCount) >= 2);
+    let moldDays = 0;
+    if (hasRecentSnow) {
+        for (const d of days) {
+            const avgSnowCm = d.snowCount > 0 ? d.snowSumCm / d.snowCount : 0;
+            const avgSoil6 = d.soil6Count > 0 ? d.soil6Sum / d.soil6Count : 2.0;
+            if (avgSnowCm >= 10 && avgSoil6 >= -1.5 && avgSoil6 <= 3.0) {
+                moldDays++;
+            }
+        }
+    }
+
+    // 2. Ledo plutos ciklas per paskutines 14 d.
+    let thawOnSnowDetected = false;
+    let iceCrustDays = 0;
+    let warmDryDaysAfterFreeze = 0;
+
+    for (const d of last14Days) {
+        if (d.airCount === 0) continue;
+        const avgSnowCm = d.snowCount > 0 ? d.snowSumCm / d.snowCount : 0;
+        const avgSoil0 = d.soil0Count > 0 ? d.soil0Sum / d.soil0Count : 1.0;
+
+        const isThawOrRainOnSnow =
+            (d.maxSnowCm >= 3 && (d.maxAirTemp >= 1.0 || d.rainSum >= 1.0)) ||
+            (d.rainSum >= 5.0 && avgSoil0 <= -0.5);
+
+        const isHardFreeze = d.minAirTemp <= -3.0 && (avgSnowCm >= 1 || avgSoil0 <= -0.5);
+        const isStillFrozen = d.maxAirTemp < 3.0 && (avgSnowCm >= 1 || avgSoil0 <= 0);
+        const isFullMelt = d.maxAirTemp >= 4.0 && avgSnowCm < 1 && avgSoil0 > 1.0;
+
+        if (isThawOrRainOnSnow) {
+            thawOnSnowDetected = true;
+            warmDryDaysAfterFreeze = 0;
+        }
+
+        if (thawOnSnowDetected && isHardFreeze) {
+            iceCrustDays++;
+            warmDryDaysAfterFreeze = 0;
+        } else if (iceCrustDays > 0 && isStillFrozen) {
+            iceCrustDays++;
+            warmDryDaysAfterFreeze = 0;
+        } else if (iceCrustDays > 0 && isFullMelt) {
+            warmDryDaysAfterFreeze++;
+            if (warmDryDaysAfterFreeze >= 2) {
+                thawOnSnowDetected = false;
+                iceCrustDays = 0;
+                warmDryDaysAfterFreeze = 0;
+            }
+        }
+    }
+
+    // 3. Apytikslė pavasario T-Sum (nuo sausio 1 d., jei esame sausį–gegužę)
+    const todayStr = getTodayVilniusStr();
+    const curYear = todayStr.slice(0, 4);
+    const curMonth = parseInt(todayStr.slice(5, 7), 10);
+    let tSum = 0;
+    if (curMonth >= 1 && curMonth <= 5) {
+        for (const d of days) {
+            if (d.date.startsWith(curYear) && d.airCount > 0) {
+                const avgTemp = d.airSum / d.airCount;
+                if (avgTemp > 0) tSum += avgTemp;
+            }
+        }
+    }
+
+    const currentSnowM = typeof current.snow_depth === "number" ? current.snow_depth : (latestValidSnowM || 0);
+
+    const result = {
+        airTemp: typeof current.temperature_2m === "number" ? parseFloat(current.temperature_2m.toFixed(1)) : 0,
+        soilTemp: typeof current.soil_temperature_6cm === "number" ? parseFloat(current.soil_temperature_6cm.toFixed(1)) : 0,
+        snowCm: Math.max(0, Math.round(currentSnowM * 100)),
+        weatherCode: current.weather_code ?? 0,
+        moldDays,
+        iceCrustDays,
+        isIceRisk: iceCrustDays >= 5,
+        currentSum: tSum
+    };
+
+    weatherCache[key] = result;
+    return result;
+}
+
 /**
  * 1. MATIF KAINŲ ŠUOLIAI (virš ±2%)
  */
@@ -80,47 +276,83 @@ async function checkAndSendNmaAlerts(db, admin) {
 }
 
 /**
- * 4. ŽIEMKENČIŲ PAVOJUS (Šaltis, Plikšalis, Pelėsis, Ledo pluta)
+ * 4. ŽIEMKENČIŲ PAVOJUS (1 bendras apibendrintas pranešimas vartotojui per parą!)
  */
-async function checkAndSendWinterDanger(db, admin, user, fieldData) {
+async function checkAndSendWinterDanger(db, admin, user, riskyFields) {
     if (!user.notificationPreferences?.winterDanger) return;
+    if (!Array.isArray(riskyFields) || riskyFields.length === 0) return;
+
+    const todayStr = getTodayVilniusStr();
+    const lockRef = db.collection("system_state").doc(`winter_alert_${user.userId}_${todayStr}`);
+    const lockDoc = await lockRef.get();
+    if (lockDoc.exists) return; // Šiandien vartotojui jau pranešta – nespaminam 12:00 ir 18:00
+
+    const frostFields = riskyFields.filter(f => f.soilTemp <= -8.0 || (f.airTemp <= -12.0 && f.snowCm < 3));
+    const iceFields = riskyFields.filter(f => f.isIceRisk);
+    const moldFields = riskyFields.filter(f => f.moldDays >= 45);
 
     let alertTitle = "";
     let alertBody = "";
 
-    if (fieldData.airTemp <= -12.0 || fieldData.soilTemp <= -8.0) {
-        alertTitle = `🚨 ŽIEMKENČIŲ PAVOJUS: „${fieldData.name}“!`;
-        alertBody = `Užfiksuotas kritinis šaltis: oras ${fieldData.airTemp}°C, dirva ${fieldData.soilTemp}°C! Gresia pasėlių žūtis.`;
-    } else if (fieldData.isIceRisk) {
-        alertTitle = `🔴 Ledo plutos pavojus: „${fieldData.name}“`;
-        alertBody = `Lauke susidarė ledo pluta, gresia pasėlių uždusimas!`;
-    } else if (fieldData.moldDays >= 45) {
-        alertTitle = `⚠️ Sniego pelėsio rizika: „${fieldData.name}“`;
-        alertBody = `Sniegas stovi per ilgai ant neatšalusios dirvos, didėja pelėsio grėsmė.`;
+    if (frostFields.length > 0) {
+        const worst = frostFields.sort((a, b) => a.soilTemp - b.soilTemp)[0];
+        alertTitle = frostFields.length === 1
+            ? `🚨 Žiemkenčių šalčio pavojus: „${worst.name}“`
+            : `🚨 Žiemkenčių šalčio pavojus (${frostFields.length} laukuose)`;
+        alertBody = `Oras ${worst.airTemp}°C, dirva (6 cm) ${worst.soilTemp}°C, sniegas ${worst.snowCm} cm. Patikrinkite įšalo radarą!`;
+    } else if (iceFields.length > 0) {
+        const worst = iceFields.sort((a, b) => b.iceCrustDays - a.iceCrustDays)[0];
+        alertTitle = iceFields.length === 1
+            ? `🔴 Ledo plutos pavojus: „${worst.name}“`
+            : `🔴 Ledo plutos pavojus (${iceFields.length} laukuose)`;
+        alertBody = `Užfiksuota ${worst.iceCrustDays} d. ledo pluta po atlydžio ir užšalimo (pvz. „${worst.name}“). Gresia pasėlių uždusimas!`;
+    } else if (moldFields.length > 0) {
+        const worst = moldFields.sort((a, b) => b.moldDays - a.moldDays)[0];
+        alertTitle = moldFields.length === 1
+            ? `⚠️ Sniego pelėsio rizika: „${worst.name}“`
+            : `⚠️ Sniego pelėsio rizika (${moldFields.length} laukuose)`;
+        alertBody = `Po storu sniegu ant neatšalusios dirvos pasiekta ${worst.moldDays} d. riba (pvz. „${worst.name}“). Patikrinkite pasėlių radarą.`;
     }
 
     if (alertTitle) {
         await sendToSubscribers(db, admin, "winterDanger", [{ title: alertTitle, body: alertBody }], [user.userId]);
+        await lockRef.set({
+            userId: user.userId,
+            date: todayStr,
+            title: alertTitle,
+            sentAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
     }
 }
 
 /**
- * 5. T-SUM STARTAS (Pavasario vegetacija)
+ * 5. T-SUM STARTAS (1 bendras pranešimas vartotojui)
  */
-async function checkAndSendTsumAlert(db, admin, user, fieldData) {
+async function checkAndSendTsumAlert(db, admin, user, readyFields) {
     if (!user.notificationPreferences?.tSumStart) return;
+    if (!Array.isArray(readyFields) || readyFields.length === 0) return;
 
-    const target = (fieldData.crop || "").toLowerCase().includes("raps") ? 250 : 200;
-    if (fieldData.currentSum >= target && fieldData.currentSum < (target + 15)) {
-        await sendToSubscribers(db, admin, "tSumStart", [{
-            title: `🌱 Pavasario vegetacijos startas: „${fieldData.name}“`,
-            body: `Pasiekta N1 tręšimo riba (${Math.round(fieldData.currentSum)}°C)! Laikas pirmajam salietros tręšimui.`
-        }], [user.userId]);
-    }
+    const todayStr = getTodayVilniusStr();
+    const lockRef = db.collection("system_state").doc(`tsum_alert_${user.userId}_${todayStr}`);
+    const lockDoc = await lockRef.get();
+    if (lockDoc.exists) return;
+
+    const first = readyFields[0];
+    const title = readyFields.length === 1
+        ? `🌱 Pavasario vegetacijos startas: „${first.name}“`
+        : `🌱 Pavasario vegetacijos startas (${readyFields.length} laukuose)`;
+    const body = `Pasiekta N1 tręšimo riba (~${Math.round(first.currentSum)}°C)! Laikas planuoti pirmąjį tręšimą.`;
+
+    await sendToSubscribers(db, admin, "tSumStart", [{ title, body }], [user.userId]);
+    await lockRef.set({
+        userId: user.userId,
+        date: todayStr,
+        sentAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
 }
 
 /**
- * 6. KRUŠOS PAVOJUS
+ * 6. KRUŠOS PAVOJUS (1 bendras pranešimas vartotojui)
  */
 async function checkAndSendHailAlerts(db, admin, user, weatherCode) {
     if ((weatherCode === 96 || weatherCode === 99) && user.notificationPreferences?.hailWarning) {
@@ -234,7 +466,7 @@ async function checkAndSendGarageSatPass(db, admin) {
 }
 
 /**
- * 🌟 8. BENDROSIOS LAUKŲ, ORŲ IR PALYDOVŲ STEBĖSENOS VARIKLIS
+ * 🌟 8. BENDROSIOS LAUKŲ, ORŲ IR PALYDOVŲ STEBĖSENOS VARIKLIS (SUJUNGTAS BE SPAMO)
  */
 async function checkAndSendFieldAndWeatherAlerts(db, admin) {
     console.log("🌾 Vykdomas visų ūkio laukų, orų ir palydovų skenavimas...");
@@ -242,6 +474,7 @@ async function checkAndSendFieldAndWeatherAlerts(db, admin) {
     await checkAndSendGarageSatPass(db, admin);
 
     const usersSnap = await db.collection("users").get();
+    const weatherCache = {}; // Bendras ~1 km koordinačių kešas
 
     for (const uDoc of usersSnap.docs) {
         const user = uDoc.data();
@@ -249,7 +482,14 @@ async function checkAndSendFieldAndWeatherAlerts(db, admin) {
         const prefs = user.notificationPreferences || {};
         if (prefs.enabled === false) continue;
 
+        const wantsAnyFieldAlert = !!(prefs.winterDanger || prefs.hailWarning || prefs.tSumStart);
+        if (!wantsAnyFieldAlert) continue;
+
         const fieldsSnap = await db.collection("user_fields").where("userId", "==", user.userId).get();
+
+        const winterRiskyFields = [];
+        const tsumReadyFields = [];
+        let hailDetectedCode = 0;
 
         for (const fDoc of fieldsSnap.docs) {
             const field = fDoc.data();
@@ -259,42 +499,52 @@ async function checkAndSendFieldAndWeatherAlerts(db, admin) {
 
             const lat = Array.isArray(coords[0]) ? parseFloat(coords[0][0]) : parseFloat(coords[0].lat);
             const lng = Array.isArray(coords[0]) ? parseFloat(coords[0][1]) : parseFloat(coords[0].lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
 
             try {
-                const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,soil_temperature_6cm,weather_code&hourly=snow_depth,soil_temperature_6cm,temperature_2m&timezone=auto`;
-                const wRes = await axios.get(url, { timeout: 6000 });
-                const current = wRes.data?.current || {};
-                const hourly = wRes.data?.hourly || {};
+                const w = await analyzeFieldWeather60d(lat, lng, weatherCache);
 
-                const airTemp = current.temperature_2m ?? 0;
-                const soilTemp = current.soil_temperature_6cm ?? 0;
-                const weatherCode = current.weather_code ?? 0;
+                if (w.weatherCode === 96 || w.weatherCode === 99) {
+                    hailDetectedCode = w.weatherCode;
+                }
 
-                const rawSnow = hourly.snow_depth?.[0] || 0;
-                const snowCm = Math.round(rawSnow * 100);
+                // Žiemkenčių rizikas tikriname TIK žiemkenčiams
+                if (isWinterCrop(field.crop)) {
+                    const hasFrost = w.soilTemp <= -8.0 || (w.airTemp <= -12.0 && w.snowCm < 3);
+                    const hasIce = w.isIceRisk;
+                    const hasMold = w.moldDays >= 45;
 
-                let sumTemp = 0;
-                const temps = hourly.temperature_2m || [];
-                temps.forEach(t => { if (t > 0) sumTemp += (t / 24); });
+                    if (hasFrost || hasIce || hasMold) {
+                        winterRiskyFields.push({
+                            name: field.name,
+                            crop: field.crop,
+                            ...w
+                        });
+                    }
 
-                const fieldData = {
-                    name: field.name,
-                    crop: field.crop,
-                    airTemp: airTemp,
-                    soilTemp: soilTemp,
-                    snowCm: snowCm,
-                    currentSum: sumTemp,
-                    isIceRisk: (soilTemp < 0 && snowCm > 2),
-                    moldDays: (snowCm >= 10 && soilTemp >= -1.0) ? 50 : 5
-                };
-
-                await checkAndSendWinterDanger(db, admin, user, fieldData);
-                await checkAndSendHailAlerts(db, admin, user, weatherCode);
-                await checkAndSendTsumAlert(db, admin, user, fieldData);
-
+                    const targetTsum = (field.crop || "").toLowerCase().includes("raps") ? 250 : 200;
+                    if (w.currentSum >= targetTsum && w.currentSum < (targetTsum + 15)) {
+                        tsumReadyFields.push({
+                            name: field.name,
+                            crop: field.crop,
+                            currentSum: w.currentSum
+                        });
+                    }
+                }
             } catch (err) {
                 console.warn(`Nepavyko gauti orų laukui ${field.name}:`, err.message);
             }
+        }
+
+        // Siunčiame ne daugiau kaip po 1 bendrą pranešimą vartotojui kiekvienoje kategorijoje!
+        if (winterRiskyFields.length > 0) {
+            await checkAndSendWinterDanger(db, admin, user, winterRiskyFields);
+        }
+        if (hailDetectedCode) {
+            await checkAndSendHailAlerts(db, admin, user, hailDetectedCode);
+        }
+        if (tsumReadyFields.length > 0) {
+            await checkAndSendTsumAlert(db, admin, user, tsumReadyFields);
         }
     }
 }

@@ -58,6 +58,8 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                             <option value="en">English (EN)</option>
                             <option value="lv">Latviešu (LV)</option>
                             <option value="et">Eesti (ET)</option>
+                            <option value="fi">Suomi (FI)</option>
+                            <option value="fr">Français (FR)</option>
                         </select>
                     </div>
                     
@@ -197,6 +199,8 @@ export function renderGlobalSidebar(activePage = 'index', activeTab = 0) {
                         <option value="en">EN</option>
                         <option value="lv">LV</option>
                         <option value="et">ET</option>
+                        <option value="fi">FI</option>
+                        <option value="fr">FR</option>
                     </select>
                     <button id="help-btn-mobile" class="px-2 py-1 bg-tractorBg border border-tractorBorder rounded-lg text-xs font-bold" title="Pagalba">
                         <span class="notranslate" translate="no">📖</span>
