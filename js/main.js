@@ -37,6 +37,7 @@ import { initCropLeagueTab } from './bendruomene/cropLeague.js';
 import { initEventsTab } from './bendruomene/events.js';
 import { initTractorsTab } from './ukis/traktoriai/tractorsTab.js';
 import { initAdminHardwareTab } from './admin/adminHardwareTab.js';
+import { openPublicRtkDemo, openRtkHardwareInterestModal } from './ukis/traktoriai/rtkPublicDemo.js';
 
 let currentUser = null;
 let userData = null;
@@ -180,6 +181,29 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     setupCalculatorsHub();
+
+    // 🚜 VIEŠAS 3D RTK KABINOS DEMO (mygtukai + tiesioginė reklaminė nuoroda /rtk-demo)
+    const launchPublicRtkDemo = () => {
+        openPublicRtkDemo({
+            isLoggedIn: !!currentUser,
+            onLoginRequest: () => openAuthModal('login')
+        });
+    };
+
+    document.getElementById('btn-open-public-rtk-demo')?.addEventListener('click', launchPublicRtkDemo);
+    document.getElementById('btn-open-rtk-info')?.addEventListener('click', () => {
+        openRtkHardwareInterestModal({
+            isLoggedIn: !!currentUser,
+            onLoginRequest: () => openAuthModal('login')
+        });
+    });
+
+    const pPath = (window.location.pathname || '').toLowerCase();
+    const qParams = new URLSearchParams(window.location.search);
+    if (pPath === '/rtk-demo' || pPath === '/3d-kabina' || qParams.get('demo') === 'rtk') {
+        document.title = "3D RTK (±2 cm) Traktoriaus Kabinos Demo Gyvai | JurgisAgro";
+        setTimeout(() => launchPublicRtkDemo(), 350);
+    }
 
     window.copyJurgisEmail = async () => {
         const email = "info@jurgisagro.com";
