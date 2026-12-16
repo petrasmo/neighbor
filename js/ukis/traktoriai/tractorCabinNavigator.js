@@ -1422,7 +1422,7 @@ function render3DJohnDeereFrame() {
 
     if (Math.abs(navState.crossTrackM) > 0.02) {
         const lineTarget = projectCamPt(-navState.crossTrackM, camBackM + 6);
-        ctx.strokeStyle = Math.abs(navState.crossTrackM) > (navState.mode === 'rtk' ? 0.08 : 0.4) ? '#ef4444' : '#facc15';
+        ctx.strokeStyle = Math.abs(navState.crossTrackM) > (navState.mode === 'rtk' ? 0.25 : 0.8) ? '#ef4444' : '#facc15';
         ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]);
         ctx.beginPath(); ctx.moveTo(tx, ty - 34 * scale); ctx.lineTo(lineTarget.sx, lineTarget.sy); ctx.stroke();
     }
@@ -1866,10 +1866,10 @@ function updateLightbarHud(crossTrackM, isHeadland = false) {
         return;
     }
 
-    const stepM = navState.mode === 'rtk' ? 0.02 : 0.15;
+    const stepM = navState.mode === 'rtk' ? 0.05 : 0.25;
     const steerSteps = Math.max(-7, Math.min(7, Math.round(-crossTrackM / stepM)));
 
-    if (Math.abs(steerSteps) >= 4 && Date.now() - navState.lastOffTrackBeepMs > 2800) {
+    if (Math.abs(steerSteps) >= 5 && Date.now() - navState.lastOffTrackBeepMs > 2800) {
         navState.lastOffTrackBeepMs = Date.now();
         playCabinTone('offtrack');
     }
