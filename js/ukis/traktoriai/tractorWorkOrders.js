@@ -1320,7 +1320,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         }));
     });
 
-    // 🚜 2. REALAUS KABINOS GPS NAVIGATORIAUS MYGTUKAS (RTK arba Teltonika 4G GPS + ≤ 100 m nuo lauko ribos)
+    // 🚜 2. REALAUS KABINOS GPS NAVIGATORIAUS MYGTUKAS (RTK / Teltonika 4G / Telefono GPS + ≤ 100 m)
     document.getElementById('btn-open-cabin-nav-real')?.addEventListener('click', async () => {
         const f = getActiveTargetField();
         if (!f || !Array.isArray(f.polygonCoordinates) || f.polygonCoordinates.length < 3) {
@@ -1331,7 +1331,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const btn = document.getElementById('btn-open-cabin-nav-real');
         const subEl = document.getElementById('lbl-cabin-real-status');
         if (btn) btn.disabled = true;
-        if (subEl) subEl.textContent = '⏳ Tikrinamas RTK / 4G GPS ryšys ir atstumas...';
+        if (subEl) subEl.textContent = '⏳ Tikrinamas RTK / GPS ryšys ir atstumas...';
 
         try {
             const { tractorName, brandKey } = getSelectedTractorInfo();
@@ -1369,22 +1369,42 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
             }
 
             const locText = distM <= 1 ? 'lauko viduje' : `${Math.round(distM)} m nuo lauko ribos`;
-            showBottomToast(`✅ ${resolved.label} patvirtintas (${locText}) • Paleidžiama reali kabina!`);
+            const openRealNow = () => {
+                showBottomToast(`✅ ${resolved.label} (${locText}) • Paleidžiama reali kabina!`);
+                openTractorCabinNavigator(buildCabinNavigatorConfig(f, {
+                    launchMode: 'real',
+                    gpsSource: resolved.source,
+                    gpsSourceLabel: resolved.label,
+                    tractorName: resolved.tractorName || tractorName,
+                    initialPosition: {
+                        lat: resolved.lat,
+                        lng: resolved.lng,
+                        acc: resolved.acc,
+                        speedKmh: resolved.speedKmh || 0,
+                        headingDeg: resolved.headingDeg ?? null,
+                        source: resolved.source
+                    }
+                }));
+            };
 
-            openTractorCabinNavigator(buildCabinNavigatorConfig(f, {
-                launchMode: 'real',
-                gpsSource: resolved.source,
-                gpsSourceLabel: resolved.label,
-                tractorName: resolved.tractorName || tractorName,
-                initialPosition: {
-                    lat: resolved.lat,
-                    lng: resolved.lng,
-                    acc: resolved.acc,
-                    speedKmh: resolved.speedKmh || 0,
-                    headingDeg: resolved.headingDeg ?? null,
-                    source: resolved.source
-                }
-            }));
+            // ✅ Jei prijungtas JurgisAgro RTK – atidarome iškart
+            if (resolved.source === 'rtk') {
+                openRealNow();
+                return;
+            }
+
+            // ⚠️ Jei NE RTK (Teltonika 4G GPS arba Telefono GPS) – sąžiningas įspėjimas apie 3–5 m tikslumą
+            showDialog(
+                "Standartinis GPS tikslumas (3–5 m)",
+                `Prisijungėte per <strong>${resolved.label}</strong> (be RTK).<br><br>` +
+                `Įprastas GPS duoda tik <strong style="color:#F59E0B;">3–5 metrų tikslumą</strong>, todėl <strong>netinka tiksliai sėjai, purškimui ar tręšimui</strong>.<br><br>` +
+                `Šis režimas tinka tik apytiksliai orientacijai – matyti, kurioje lauko pusėje esate ir kur apytiksliai atlikote darbus.<br><br>` +
+                `Norint pasiekti <strong style="color:#4ADE80;">±2 cm tikslumą</strong> vagoms ir sekcijoms, reikalinga <strong>JurgisAgro RTK</strong> įranga.<br><br>` +
+                `<em>Patvirtinkite, jei supratote ir norite tęsti su įprastu GPS.</em>`,
+                "⚠️",
+                openRealNow,
+                false
+            );
         } finally {
             if (btn) btn.disabled = false;
             updateRealCabinButtonStatusUi();
@@ -1403,8 +1423,8 @@ async function resolveRealCabinGpsPosition(selectedTractorName, selectedBrandKey
             source: 'rtk',
             tractorName: selectedTractorName,
             label: immediateRtk.acc <= 0.1
-                ? `RTK FIX (±${Math.max(1, Math.round(immediateRtk.acc * 100))} cm)`
-                : `RTK / GPS (${immediateRtk.fixLabel || 'USB/BT'})`,
+                ? `JurgisAgro RTK FIX (±${Math.max(1, Math.round(immediateRtk.acc * 100))} cm)`
+                : `JurgisAgro RTK (${immediateRtk.fixLabel || 'USB/BT'})`,
             lat: immediateRtk.lat,
             lng: immediateRtk.lng,
             acc: immediateRtk.acc,
@@ -1413,7 +1433,6 @@ async function resolveRealCabinGpsPosition(selectedTractorName, selectedBrandKey
         };
     }
 
-    // Jei RTK prijungtas Android programėlėje, bet tik ką prisijungė – trumpai (iki 2.2 s) palaukiame pirmo paketo
     const isRtkConnectedNow = !!(window.JurgisAndroidBridge && typeof window.JurgisAndroidBridge.isRtkConnected === 'function' && window.JurgisAndroidBridge.isRtkConnected());
     if (isRtkConnectedNow) {
         const waitedFix = await new Promise((resolve) => {
@@ -1436,8 +1455,8 @@ async function resolveRealCabinGpsPosition(selectedTractorName, selectedBrandKey
                 source: 'rtk',
                 tractorName: selectedTractorName,
                 label: waitedFix.acc <= 0.1
-                    ? `RTK FIX (±${Math.max(1, Math.round(waitedFix.acc * 100))} cm)`
-                    : `RTK / GPS (${waitedFix.fixLabel || 'USB/BT'})`,
+                    ? `JurgisAgro RTK FIX (±${Math.max(1, Math.round(waitedFix.acc * 100))} cm)`
+                    : `JurgisAgro RTK (${waitedFix.fixLabel || 'USB/BT'})`,
                 lat: waitedFix.lat,
                 lng: waitedFix.lng,
                 acc: waitedFix.acc,
@@ -1445,38 +1464,49 @@ async function resolveRealCabinGpsPosition(selectedTractorName, selectedBrandKey
                 headingDeg: waitedFix.headingDeg ?? null
             };
         }
-
-        // Jei RTK prijungtas, bet vis dar neturi palydovų – patikriname ar bent Teltonika turi gyvą padėtį
-        const fallbackTelt = findActiveTeltonikaFix(selectedBrandKey === 'jurgis_gps' ? selectedTractorName : null);
-        if (fallbackTelt) return { ok: true, ...fallbackTelt };
-
-        return {
-            ok: false,
-            reasonHtml: `<strong>RTK imtuvas prijungtas, tačiau dar negaunamos GPS koordinatės.</strong><br>Palaukite kelias sekundes atviroje vietoje, kol bus pagauti palydovai.`
-        };
     }
 
-    // 2. Jei RTK neprijungtas – tikriname Teltonika 4G GPS (JurgisAgro 4G GPS)
+    // 2. Jei RTK nėra – tikriname Teltonika 4G GPS (JurgisAgro 4G GPS)
     const teltonikaFix = findActiveTeltonikaFix(selectedBrandKey === 'jurgis_gps' ? selectedTractorName : null);
     if (teltonikaFix) {
         return { ok: true, ...teltonikaFix };
     }
 
-    // 3. Nei RTK, nei aktyvaus Teltonika 4G GPS nėra
-    if (selectedBrandKey === 'jurgis_gps') {
-        return {
-            ok: false,
-            reasonHtml:
-                `Neprisijungta prie <strong>RTK</strong> ir šiuo metu negaunamos gyvos <strong>„${selectedTractorName}“ (Teltonika 4G GPS)</strong> koordinatės.<br>` +
-                `Patikrinkite, ar įjungtas traktoriaus 4G GPS sekiklis arba prijunkite <strong>RTK (Bluetooth / USB-C)</strong> viršutinėje juostoje.`
-        };
+    // 3. Jei nėra nei RTK, nei Teltonika – patikriname telefono / planšetės GPS (tik realų GPS <= 60 m tikslumu)
+    if (navigator.geolocation) {
+        const phoneFix = await new Promise((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const acc = Number(pos.coords.accuracy || 999);
+                    if (acc <= 60 && Number.isFinite(pos.coords.latitude) && Number.isFinite(pos.coords.longitude)) {
+                        resolve({
+                            ok: true,
+                            source: 'phone',
+                            tractorName: selectedTractorName,
+                            label: `Telefono / Planšetės GPS (±${Math.max(3, Math.round(acc))} m)`,
+                            lat: pos.coords.latitude,
+                            lng: pos.coords.longitude,
+                            acc,
+                            speedKmh: pos.coords.speed ? pos.coords.speed * 3.6 : 0,
+                            headingDeg: (pos.coords.heading !== null && Number.isFinite(pos.coords.heading)) ? pos.coords.heading : null
+                        });
+                    } else {
+                        resolve(null);
+                    }
+                },
+                () => resolve(null),
+                { enableHighAccuracy: true, timeout: 4500, maximumAge: 5000 }
+            );
+        });
+        if (phoneFix) return phoneFix;
     }
 
+    // 4. Nėra jokio aktyvaus GPS ar RTK
     return {
         ok: false,
         reasonHtml:
-            `Neaptiktas aktyvus <strong>RTK (Bluetooth / USB-C)</strong> arba <strong>Teltonika 4G GPS</strong> ryšys.<br>` +
-            `Norėdami atidaryti realią kabiną, prijunkite RTK imtuvą arba viršuje pasirinkite aktyvią <strong>JurgisAgro 4G GPS</strong> techniką.`
+            `Neaptiktas aktyvus <strong>JurgisAgro RTK</strong>, <strong>Teltonika 4G GPS</strong> arba telefono GPS signalas.<br>` +
+            `Prijunkite RTK imtuvą, pasirinkite aktyvią 4G GPS techniką arba įjunkite vietos nustatymą įrenginyje.`
     };
 }
 
