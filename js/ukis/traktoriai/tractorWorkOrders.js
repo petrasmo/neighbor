@@ -8,7 +8,10 @@ import {
     generateLimingVraGrid,
     buildBinaryShapefileFromCells
 } from '../vraGridEngine.js';
-import { openTractorCabinNavigator } from './tractorCabinNavigator.js';
+import {
+    openTractorCabinNavigator,
+    getLatestNativeRtkFix
+} from './tractorCabinNavigator.js';
 
 let previewMap = null;
 let previewPolygonLayer = null;
@@ -18,6 +21,14 @@ let previewAbLinesLayer = null;
 let liveDieselPriceEurL = null;
 let liveFertPriceEurTon = null;
 let loadedCropsList = [];
+
+// Paskutinės žinomos realios technikos (įskaitant Teltonika 4G GPS) būsenos
+let cachedRealMachines = [];
+let rtkStatusPollTimer = null;
+
+const MAX_REAL_CABIN_DISTANCE_M = 100;
+const RTK_FRESHNESS_MS = 15000;
+const TELTONIKA_FRESHNESS_MS = 10 * 60 * 1000; // 10 min
 
 let currentPreviewMetrics = {
     passesCount: 0,
@@ -55,13 +66,214 @@ let cachedCloudTasks = [];
 let cachedFieldTasks = [];
 let pendingSubmitAction = 'planned'; // 'planned' | 'send_now'
 
+function extractMachineCoords(m) {
+    if (!m || typeof m !== 'object') return null;
+    const rawLat =
+        m.lat ??
+        m.latitude ??
+        m.lastLat ??
+        m.gps?.lat ??
+        m.gps?.latitude ??
+        m.location?.lat ??
+        m.location?.latitude ??
+        m.position?.lat ??
+        m.position?.latitude ??
+        m.telemetry?.lat ??
+        m.telemetry?.latitude ??
+        (Array.isArray(m.coords) ? m.coords[0] : null);
+
+    const rawLng =
+        m.lng ??
+        m.lon ??
+        m.longitude ??
+        m.lastLng ??
+        m.lastLon ??
+        m.gps?.lng ??
+        m.gps?.lon ??
+        m.gps?.longitude ??
+        m.location?.lng ??
+        m.location?.lon ??
+        m.location?.longitude ??
+        m.position?.lng ??
+        m.position?.lon ??
+        m.position?.longitude ??
+        m.telemetry?.lng ??
+        m.telemetry?.lon ??
+        m.telemetry?.longitude ??
+        (Array.isArray(m.coords) ? m.coords[1] : null);
+
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (Math.abs(lat) < 0.001 && Math.abs(lng) < 0.001) return null;
+
+    const rawSpeed =
+        m.speedKmh ??
+        m.speed ??
+        m.gps?.speedKmh ??
+        m.gps?.speed ??
+        m.telemetry?.speedKmh ??
+        m.telemetry?.speed ??
+        0;
+
+    const rawHeading =
+        m.headingDeg ??
+        m.heading ??
+        m.course ??
+        m.angle ??
+        m.gps?.heading ??
+        m.telemetry?.heading ??
+        null;
+
+    const rawTs =
+        m.lastSeenMs ??
+        m.timestampMs ??
+        m.updatedAtMs ??
+        m.lastSeen ??
+        m.updatedAt ??
+        m.timestamp ??
+        m.gps?.updatedAt ??
+        m.telemetry?.timestamp ??
+        null;
+
+    let tsMs = null;
+    if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
+        tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+    } else if (typeof rawTs === 'string') {
+        const parsed = Date.parse(rawTs);
+        if (Number.isFinite(parsed)) tsMs = parsed;
+    } else if (rawTs && typeof rawTs.toMillis === 'function') {
+        tsMs = rawTs.toMillis();
+    } else if (rawTs && typeof rawTs.seconds === 'number') {
+        tsMs = rawTs.seconds * 1000;
+    }
+
+    const isExplicitlyOffline = m.isOnline === false || m.online === false || m.status === 'offline';
+    const isStale = tsMs !== null && (Date.now() - tsMs > TELTONIKA_FRESHNESS_MS);
+
+    return {
+        lat,
+        lng,
+        speedKmh: Number.isFinite(Number(rawSpeed)) ? Number(rawSpeed) : 0,
+        headingDeg: (rawHeading !== null && rawHeading !== undefined && Number.isFinite(Number(rawHeading))) ? Number(rawHeading) : null,
+        tsMs,
+        isOnline: !isExplicitlyOffline && !isStale
+    };
+}
+
+function getSelectedTractorInfo() {
+    const raw = document.getElementById('order-tractor-select')?.value || 'Ūkio Traktorius (USB)|universal';
+    const [tractorName, brandKey] = raw.split('|');
+    return { tractorName: tractorName || 'Ūkio Traktorius', brandKey: brandKey || 'universal' };
+}
+
+function findActiveTeltonikaFix(preferredTractorName = null) {
+    const gpsMachines = cachedRealMachines.filter(m => m && m.isJurgisGps);
+    if (gpsMachines.length === 0) return null;
+
+    const ordered = preferredTractorName
+        ? [
+            ...gpsMachines.filter(m => m.name === preferredTractorName),
+            ...gpsMachines.filter(m => m.name !== preferredTractorName)
+        ]
+        : gpsMachines;
+
+    for (const m of ordered) {
+        const c = extractMachineCoords(m);
+        if (c && c.isOnline) {
+            return {
+                source: 'teltonika',
+                tractorName: m.name || 'Teltonika 4G GPS',
+                label: `Teltonika 4G GPS (${m.name || 'Technika'})`,
+                lat: c.lat,
+                lng: c.lng,
+                acc: 1.5,
+                speedKmh: c.speedKmh,
+                headingDeg: c.headingDeg,
+                ts: c.tsMs || Date.now()
+            };
+        }
+    }
+    return null;
+}
+
+function updateRealCabinButtonStatusUi() {
+    const subEl = document.getElementById('lbl-cabin-real-status');
+    const dotEl = document.getElementById('dot-cabin-real-status');
+    if (!subEl) return;
+
+    const rtkFix = getLatestNativeRtkFix();
+    const rtkBridgeOn = !!(window.JurgisAndroidBridge && typeof window.JurgisAndroidBridge.isRtkConnected === 'function' && window.JurgisAndroidBridge.isRtkConnected());
+    const hasFreshRtk = !!(rtkFix && (Date.now() - rtkFix.ts <= RTK_FRESHNESS_MS));
+
+    const { tractorName, brandKey } = getSelectedTractorInfo();
+    const teltonikaFix = brandKey === 'jurgis_gps'
+        ? findActiveTeltonikaFix(tractorName)
+        : findActiveTeltonikaFix(null);
+
+    if (hasFreshRtk) {
+        const accCm = Math.max(1, Math.round((rtkFix.acc || 0.02) * 100));
+        subEl.textContent = rtkFix.acc <= 0.1
+            ? `RTK FIX (±${accCm} cm) • Pasiruošta darbui`
+            : `RTK / GPS prijungtas • Pasiruošta darbui`;
+        if (dotEl) {
+            dotEl.style.background = '#4ADE80';
+            dotEl.style.boxShadow = '0 0 8px #4ADE80';
+        }
+    } else if (rtkBridgeOn) {
+        subEl.textContent = 'RTK prijungtas • Laukiama palydovų...';
+        if (dotEl) {
+            dotEl.style.background = '#FACC15';
+            dotEl.style.boxShadow = '0 0 8px #FACC15';
+        }
+    } else if (teltonikaFix) {
+        subEl.textContent = `4G GPS: ${teltonikaFix.tractorName} • ≤ ${MAX_REAL_CABIN_DISTANCE_M} m`;
+        if (dotEl) {
+            dotEl.style.background = '#38BDF8';
+            dotEl.style.boxShadow = '0 0 8px #38BDF8';
+        }
+    } else {
+        subEl.textContent = `Tik su RTK / 4G GPS (≤ ${MAX_REAL_CABIN_DISTANCE_M} m nuo lauko)`;
+        if (dotEl) {
+            dotEl.style.background = '#94A3B8';
+            dotEl.style.boxShadow = 'none';
+        }
+    }
+}
+
 export function refreshWorkOrdersTractorDropdown(realMachines = []) {
+    cachedRealMachines = Array.isArray(realMachines) ? realMachines : [];
+
+    // Transliuojame gyvas Teltonika 4G GPS koordinates kabinos navigatoriui
+    if (!window.__jurgisTeltonikaByName) window.__jurgisTeltonikaByName = {};
+    cachedRealMachines.forEach(m => {
+        if (!m || !m.isJurgisGps) return;
+        const c = extractMachineCoords(m);
+        if (c && c.isOnline) {
+            const payload = {
+                tractorName: m.name || 'Teltonika 4G GPS',
+                lat: c.lat,
+                lng: c.lng,
+                acc: 1.5,
+                speedKmh: c.speedKmh,
+                headingDeg: c.headingDeg,
+                ts: c.tsMs || Date.now()
+            };
+            window.__jurgisTeltonikaByName[payload.tractorName] = payload;
+            window.__jurgisTeltonikaLatest = payload;
+            try {
+                window.dispatchEvent(new CustomEvent('jurgis:teltonika-gps', { detail: payload }));
+            } catch (e) {}
+        }
+    });
+
     const sel = document.getElementById('order-tractor-select');
     if (!sel) return;
 
+    const prevValue = sel.value;
     let machineOptions = '';
-    if (realMachines && realMachines.length > 0) {
-        machineOptions = realMachines.map(m => {
+    if (cachedRealMachines.length > 0) {
+        machineOptions = cachedRealMachines.map(m => {
             const isComb = (m.category || '').toLowerCase().includes('combine') || (m.name || '').toLowerCase().includes('kombain') || (m.model || '').toUpperCase().includes('S7') || (m.model || '').toUpperCase().includes('LEXION');
             if (m.isJurgisGps) {
                 return `<option value="${m.name}|jurgis_gps">📡 ${m.name} (JurgisAgro 4G GPS)</option>`;
@@ -75,6 +287,12 @@ export function refreshWorkOrdersTractorDropdown(realMachines = []) {
 
     const usbOption = `<option value="Ūkio Traktorius (USB)|universal">📱 Ūkio Traktorius (USB / Kabinos ekranas)</option>`;
     sel.innerHTML = machineOptions + usbOption;
+
+    if (prevValue && Array.from(sel.options).some(o => o.value === prevValue)) {
+        sel.value = prevValue;
+    }
+
+    updateRealCabinButtonStatusUi();
 }
 
 export function renderTractorWorkOrdersSection() {
@@ -82,6 +300,10 @@ export function renderTractorWorkOrdersSection() {
     if (previewMap) {
         previewMap.remove();
         previewMap = null;
+    }
+    if (rtkStatusPollTimer) {
+        clearInterval(rtkStatusPollTimer);
+        rtkStatusPollTimer = null;
     }
 
     return `
@@ -96,6 +318,54 @@ export function renderTractorWorkOrdersSection() {
                 .work-orders-split {
                     grid-template-columns: 490px minmax(0, 1fr);
                 }
+            }
+            .cabin-launch-grid {
+                display: grid;
+                grid-template-columns: 1fr;
+                gap: 10px;
+            }
+            @media (min-width: 640px) {
+                .cabin-launch-grid {
+                    grid-template-columns: 1.25fr 1fr;
+                }
+            }
+            .cabin-launch-btn {
+                border-radius: 14px;
+                padding: 11px 14px;
+                text-align: left;
+                display: flex;
+                align-items: center;
+                gap: 11px;
+                cursor: pointer;
+                transition: transform 0.12s ease, filter 0.15s ease, border-color 0.15s ease;
+            }
+            .cabin-launch-btn:hover {
+                filter: brightness(1.07);
+            }
+            .cabin-launch-btn:active {
+                transform: scale(0.985);
+            }
+            .cabin-launch-real {
+                background: linear-gradient(135deg, #1B5E20 0%, #2E7D32 100%);
+                border: 1.5px solid #4ADE80;
+                color: #FFFFFF;
+                box-shadow: 0 6px 20px rgba(22, 163, 74, 0.28);
+            }
+            .cabin-launch-demo {
+                background: linear-gradient(135deg, #131C22 0%, #1B2730 100%);
+                border: 1.5px solid #38BDF8;
+                color: #F8FAFC;
+                box-shadow: 0 6px 18px rgba(14, 165, 233, 0.16);
+            }
+            .cabin-launch-icon {
+                width: 38px;
+                height: 38px;
+                border-radius: 10px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 19px;
+                flex-shrink: 0;
             }
         </style>
 
@@ -369,9 +639,40 @@ export function renderTractorWorkOrdersSection() {
                     </div>
 
                     <div id="order-ab-preview-map" style="width: 100%; height: 310px; min-height: 310px; border-radius: 14px; overflow: hidden; border: 1.5px solid var(--border-color); background: #0f1712; position: relative; z-index: 10;"></div>
-                    <button type="button" id="btn-open-cabin-nav-main" style="background-color: #2E7D32; color: #FFFFFF;" class="w-full h-11 hover:opacity-95 font-black rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
-                        <span>📱</span> <span>Atidaryti Kabinos GPS Navigatorių (Pilnas Ekranas • Vagų Švieslentė & RTK)</span>
-                    </button>
+
+                    <!-- 2 ATSKIRI KABINOS NAVIGATORIAUS MYGTUKAI: REALUS DARBAS vs DEMO SIMULIATORIUS -->
+                    <div class="cabin-launch-grid pt-0.5">
+                        <button type="button" id="btn-open-cabin-nav-real" class="cabin-launch-btn cabin-launch-real">
+                            <div class="cabin-launch-icon" style="background: rgba(255,255,255,0.16); border: 1px solid rgba(134,239,172,0.45);">
+                                🚜
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-1.5">
+                                    <span id="dot-cabin-real-status" style="width:8px;height:8px;border-radius:50%;background:#94A3B8;display:inline-block;flex-shrink:0;"></span>
+                                    <span class="font-oswald text-sm font-bold uppercase tracking-wide block truncate text-white">
+                                        Kabinos GPS Navigatorius
+                                    </span>
+                                </div>
+                                <span id="lbl-cabin-real-status" class="text-[11px] font-semibold block truncate" style="color: #DCFCE7;">
+                                    Tik su RTK / 4G GPS (≤ 100 m nuo lauko)
+                                </span>
+                            </div>
+                        </button>
+
+                        <button type="button" id="btn-open-cabin-nav-demo" class="cabin-launch-btn cabin-launch-demo">
+                            <div class="cabin-launch-icon" style="background: rgba(56,189,248,0.14); border: 1px solid rgba(56,189,248,0.4);">
+                                🎮
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <span class="font-oswald text-sm font-bold uppercase tracking-wide block truncate text-sky-300">
+                                    GPS Simuliatorius (Demo)
+                                </span>
+                                <span class="text-[11px] font-semibold text-slate-300 block truncate">
+                                    Vagų, sekcijų ir vairavimo modeliavimas
+                                </span>
+                            </div>
+                        </button>
+                    </div>
 
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs pt-1">
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
@@ -446,6 +747,7 @@ export function renderTractorWorkOrdersSection() {
 }
 
 export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, getDeereStateFn, onVraRateSent) {
+    const tractorSel = document.getElementById('order-tractor-select');
     const catSel = document.getElementById('order-category-select');
     const fieldWrap = document.getElementById('box-order-field-wrap');
     const vraBox = document.getElementById('box-order-vra-select');
@@ -546,6 +848,18 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         return fields.find(f => f.id === fId) || fields[0] || null;
     };
 
+    const buildCabinNavigatorConfig = (f, extra = {}) => ({
+        field: f,
+        widthM: parseFloat(widthInp?.value) || 4.0,
+        angleDeg: parseInt(angleSlider?.value || '90', 10),
+        headlandRings: parseInt(headlandSel?.value || '1', 10),
+        shiftM: parseFloat(shiftInp?.value || '0') || 0,
+        tramlineEveryN: currentPreviewMetrics.tramlineEveryN || 0,
+        category: catSel?.value || 'Lauko darbas',
+        title: `${catSel?.value || 'Darbas'} • ${f?.name || 'Laukas'}`,
+        ...extra
+    });
+
     const recalculateAllPreview = () => {
         const f = getActiveTargetField();
         const widthM = Math.max(1.5, parseFloat(widthInp?.value) || 4.0);
@@ -558,7 +872,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         drawAbPreviewForField(f, widthM, angleDeg, category, tramWidthM, headlandRings, shiftM);
 
         if (category === 'Sėja' && f) {
-            const areaHa = Math.max(0.1, parseFloat(f.areaHa) || 1.0);
+            const areaHa = Math.max(0.01, parseFloat(f.areaHa) || 1.0);
             const densityMln = parseFloat(seedDensityInp?.value) || 0;
             const mtg = parseFloat(seedMtgInp?.value) || 0;
             const germ = parseFloat(seedGermInp?.value) || 95;
@@ -683,10 +997,24 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
 
     await loadLiveMarketAndClassifier();
     populateSelects();
+    updateRealCabinButtonStatusUi();
+
+    if (rtkStatusPollTimer) clearInterval(rtkStatusPollTimer);
+    rtkStatusPollTimer = setInterval(() => {
+        if (!document.getElementById('btn-open-cabin-nav-real')) {
+            clearInterval(rtkStatusPollTimer);
+            rtkStatusPollTimer = null;
+            return;
+        }
+        updateRealCabinButtonStatusUi();
+    }, 2500);
+
+    tractorSel?.addEventListener('change', updateRealCabinButtonStatusUi);
 
     document.querySelector('.tractor-subtab-btn[data-subtab="orders"]')?.addEventListener('click', () => {
         setTimeout(() => {
             populateSelects();
+            updateRealCabinButtonStatusUi();
             if (previewMap) previewMap.invalidateSize();
         }, 120);
     });
@@ -791,7 +1119,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const isSendNow = pendingSubmitAction === 'send_now';
         const fields = getFieldsFn() || [];
         const deereState = getDeereStateFn() || {};
-        const [tractorName, brandKey] = (document.getElementById('order-tractor-select')?.value || 'Ūkio Traktorius (USB)|universal').split('|');
+        const { tractorName, brandKey } = getSelectedTractorInfo();
         const category = catSel?.value || 'Žemės dirbimas';
         const workDate = document.getElementById('order-date-input')?.value || new Date().toISOString().split('T')[0];
         const widthM = parseFloat(widthInp?.value) || 4.0;
@@ -980,21 +1308,228 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         }
     });
 
-    document.getElementById('btn-open-cabin-nav-main')?.addEventListener('click', () => {
+    // 🎮 1. DEMO SIMULIATORIAUS MYGTUKAS (visada leidžiamas testavimui / modeliavimui)
+    document.getElementById('btn-open-cabin-nav-demo')?.addEventListener('click', () => {
         const f = getActiveTargetField();
-        openTractorCabinNavigator({
-            field: f,
-            widthM: parseFloat(widthInp?.value) || 4.0,
-            angleDeg: parseInt(angleSlider?.value || '90', 10),
-            headlandRings: parseInt(headlandSel?.value || '1', 10),
-            shiftM: parseFloat(shiftInp?.value || '0') || 0,
-            tramlineEveryN: currentPreviewMetrics.tramlineEveryN || 0,
-            category: catSel?.value || 'Lauko darbas',
-            title: `${catSel?.value || 'Darbas'} • ${f?.name || 'Laukas'}`
-        });
+        if (!f || !Array.isArray(f.polygonCoordinates) || f.polygonCoordinates.length < 3) {
+            showBottomToast("Pirmiausia pasirinkite lauką su ribomis!", "warning");
+            return;
+        }
+        openTractorCabinNavigator(buildCabinNavigatorConfig(f, {
+            launchMode: 'demo'
+        }));
+    });
+
+    // 🚜 2. REALAUS KABINOS GPS NAVIGATORIAUS MYGTUKAS (RTK arba Teltonika 4G GPS + ≤ 100 m nuo lauko ribos)
+    document.getElementById('btn-open-cabin-nav-real')?.addEventListener('click', async () => {
+        const f = getActiveTargetField();
+        if (!f || !Array.isArray(f.polygonCoordinates) || f.polygonCoordinates.length < 3) {
+            showBottomToast("Pirmiausia pasirinkite lauką su ribomis!", "warning");
+            return;
+        }
+
+        const btn = document.getElementById('btn-open-cabin-nav-real');
+        const subEl = document.getElementById('lbl-cabin-real-status');
+        if (btn) btn.disabled = true;
+        if (subEl) subEl.textContent = '⏳ Tikrinamas RTK / 4G GPS ryšys ir atstumas...';
+
+        try {
+            const { tractorName, brandKey } = getSelectedTractorInfo();
+            const resolved = await resolveRealCabinGpsPosition(tractorName, brandKey);
+
+            if (!resolved.ok) {
+                showDialog(
+                    "Realus kabinos režimas nepasiekiamas",
+                    `${resolved.reasonHtml}<br><br>Norėdami peržiūrėti vagas, sekcijas ar pasibandyti valdymą – galite paleisti <strong>GPS Simuliatorių (Demo)</strong>.`,
+                    "📡",
+                    () => {
+                        openTractorCabinNavigator(buildCabinNavigatorConfig(f, { launchMode: 'demo' }));
+                    },
+                    false
+                );
+                return;
+            }
+
+            const distM = getDistanceToFieldPolygonMeters(resolved.lat, resolved.lng, f.polygonCoordinates);
+            if (!Number.isFinite(distM) || distM > MAX_REAL_CABIN_DISTANCE_M) {
+                const distLabel = formatDistanceMeters(distM);
+                showDialog(
+                    "Esate per toli nuo pasirinkto lauko",
+                    `GPS šaltinis: <strong>${resolved.label}</strong><br>` +
+                    `Atstumas iki lauko <strong>„${f.name}“</strong> ribos: <strong style="color:#F59E0B;">${distLabel}</strong>.<br><br>` +
+                    `Realus kabinos GPS navigatorius atidaromas tik esant lauke arba ne toliau nei <strong>${MAX_REAL_CABIN_DISTANCE_M} m</strong> nuo jo ribos.<br><br>` +
+                    `Patvirtinę galite iškart atidaryti <strong>GPS Simuliatorių (Demo)</strong>.`,
+                    "📍",
+                    () => {
+                        openTractorCabinNavigator(buildCabinNavigatorConfig(f, { launchMode: 'demo' }));
+                    },
+                    false
+                );
+                return;
+            }
+
+            const locText = distM <= 1 ? 'lauko viduje' : `${Math.round(distM)} m nuo lauko ribos`;
+            showBottomToast(`✅ ${resolved.label} patvirtintas (${locText}) • Paleidžiama reali kabina!`);
+
+            openTractorCabinNavigator(buildCabinNavigatorConfig(f, {
+                launchMode: 'real',
+                gpsSource: resolved.source,
+                gpsSourceLabel: resolved.label,
+                tractorName: resolved.tractorName || tractorName,
+                initialPosition: {
+                    lat: resolved.lat,
+                    lng: resolved.lng,
+                    acc: resolved.acc,
+                    speedKmh: resolved.speedKmh || 0,
+                    headingDeg: resolved.headingDeg ?? null,
+                    source: resolved.source
+                }
+            }));
+        } finally {
+            if (btn) btn.disabled = false;
+            updateRealCabinButtonStatusUi();
+        }
     });
 
     listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl);
+}
+
+async function resolveRealCabinGpsPosition(selectedTractorName, selectedBrandKey) {
+    // 1. Pirmiausia tikriname Android RTK (Bluetooth / USB-C)
+    const immediateRtk = getLatestNativeRtkFix();
+    if (immediateRtk && (Date.now() - immediateRtk.ts <= RTK_FRESHNESS_MS)) {
+        return {
+            ok: true,
+            source: 'rtk',
+            tractorName: selectedTractorName,
+            label: immediateRtk.acc <= 0.1
+                ? `RTK FIX (±${Math.max(1, Math.round(immediateRtk.acc * 100))} cm)`
+                : `RTK / GPS (${immediateRtk.fixLabel || 'USB/BT'})`,
+            lat: immediateRtk.lat,
+            lng: immediateRtk.lng,
+            acc: immediateRtk.acc,
+            speedKmh: immediateRtk.spdKmh || 0,
+            headingDeg: immediateRtk.headingDeg ?? null
+        };
+    }
+
+    // Jei RTK prijungtas Android programėlėje, bet tik ką prisijungė – trumpai (iki 2.2 s) palaukiame pirmo paketo
+    const isRtkConnectedNow = !!(window.JurgisAndroidBridge && typeof window.JurgisAndroidBridge.isRtkConnected === 'function' && window.JurgisAndroidBridge.isRtkConnected());
+    if (isRtkConnectedNow) {
+        const waitedFix = await new Promise((resolve) => {
+            const started = Date.now();
+            const timer = setInterval(() => {
+                const f = getLatestNativeRtkFix();
+                if (f && (Date.now() - f.ts <= RTK_FRESHNESS_MS)) {
+                    clearInterval(timer);
+                    resolve(f);
+                } else if (Date.now() - started >= 2200) {
+                    clearInterval(timer);
+                    resolve(null);
+                }
+            }, 200);
+        });
+
+        if (waitedFix) {
+            return {
+                ok: true,
+                source: 'rtk',
+                tractorName: selectedTractorName,
+                label: waitedFix.acc <= 0.1
+                    ? `RTK FIX (±${Math.max(1, Math.round(waitedFix.acc * 100))} cm)`
+                    : `RTK / GPS (${waitedFix.fixLabel || 'USB/BT'})`,
+                lat: waitedFix.lat,
+                lng: waitedFix.lng,
+                acc: waitedFix.acc,
+                speedKmh: waitedFix.spdKmh || 0,
+                headingDeg: waitedFix.headingDeg ?? null
+            };
+        }
+
+        // Jei RTK prijungtas, bet vis dar neturi palydovų – patikriname ar bent Teltonika turi gyvą padėtį
+        const fallbackTelt = findActiveTeltonikaFix(selectedBrandKey === 'jurgis_gps' ? selectedTractorName : null);
+        if (fallbackTelt) return { ok: true, ...fallbackTelt };
+
+        return {
+            ok: false,
+            reasonHtml: `<strong>RTK imtuvas prijungtas, tačiau dar negaunamos GPS koordinatės.</strong><br>Palaukite kelias sekundes atviroje vietoje, kol bus pagauti palydovai.`
+        };
+    }
+
+    // 2. Jei RTK neprijungtas – tikriname Teltonika 4G GPS (JurgisAgro 4G GPS)
+    const teltonikaFix = findActiveTeltonikaFix(selectedBrandKey === 'jurgis_gps' ? selectedTractorName : null);
+    if (teltonikaFix) {
+        return { ok: true, ...teltonikaFix };
+    }
+
+    // 3. Nei RTK, nei aktyvaus Teltonika 4G GPS nėra
+    if (selectedBrandKey === 'jurgis_gps') {
+        return {
+            ok: false,
+            reasonHtml:
+                `Neprisijungta prie <strong>RTK</strong> ir šiuo metu negaunamos gyvos <strong>„${selectedTractorName}“ (Teltonika 4G GPS)</strong> koordinatės.<br>` +
+                `Patikrinkite, ar įjungtas traktoriaus 4G GPS sekiklis arba prijunkite <strong>RTK (Bluetooth / USB-C)</strong> viršutinėje juostoje.`
+        };
+    }
+
+    return {
+        ok: false,
+        reasonHtml:
+            `Neaptiktas aktyvus <strong>RTK (Bluetooth / USB-C)</strong> arba <strong>Teltonika 4G GPS</strong> ryšys.<br>` +
+            `Norėdami atidaryti realią kabiną, prijunkite RTK imtuvą arba viršuje pasirinkite aktyvią <strong>JurgisAgro 4G GPS</strong> techniką.`
+    };
+}
+
+function getDistanceToFieldPolygonMeters(lat, lng, polygonCoordinates) {
+    const coords = (polygonCoordinates || []).map(p => [
+        Number(Array.isArray(p) ? p[0] : p.lat),
+        Number(Array.isArray(p) ? p[1] : p.lng)
+    ]).filter(c => Number.isFinite(c[0]) && Number.isFinite(c[1]) && (c[0] !== 0 || c[1] !== 0));
+
+    if (coords.length < 3) return Infinity;
+
+    const cLat = coords.reduce((s, c) => s + c[0], 0) / coords.length;
+    const cLng = coords.reduce((s, c) => s + c[1], 0) / coords.length;
+    const cosLat = Math.cos((cLat * Math.PI) / 180);
+
+    const toM = (la, lo) => [(lo - cLng) * 111320 * cosLat, (la - cLat) * 111320];
+    const polyM = coords.map(([la, lo]) => toM(la, lo));
+    const [px, py] = toM(lat, lng);
+
+    // 1. Jei taškas jau lauko viduje ➔ atstumas 0 m
+    let inside = false;
+    for (let i = 0, j = polyM.length - 1; i < polyM.length; j = i++) {
+        const xi = polyM[i][0], yi = polyM[i][1];
+        const xj = polyM[j][0], yj = polyM[j][1];
+        const intersect = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi);
+        if (intersect) inside = !inside;
+    }
+    if (inside) return 0;
+
+    // 2. Artimiausias atstumas iki bet kurios lauko ribos kraštinės
+    let minDist = Infinity;
+    for (let i = 0; i < polyM.length; i++) {
+        const [ax, ay] = polyM[i];
+        const [bx, by] = polyM[(i + 1) % polyM.length];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        let d;
+        if (len2 < 1e-9) {
+            d = Math.hypot(px - ax, py - ay);
+        } else {
+            const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+            d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+        }
+        if (d < minDist) minDist = d;
+    }
+    return minDist;
+}
+
+function formatDistanceMeters(distM) {
+    if (!Number.isFinite(distM)) return 'nežinomas';
+    if (distM < 1000) return `${Math.round(distM)} m`;
+    return `${(distM / 1000).toFixed(2)} km`;
 }
 
 function calculateLongestEdgeAngleDeg(coords) {
@@ -1147,9 +1682,9 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
         Number(Array.isArray(p) ? p[1] : p.lng)
     ]).filter(c => c[0] && c[1]);
 
-    const areaHa = Math.max(0.1, parseFloat(field.areaHa) || 1.0);
+    const realAreaHa = Math.max(0.01, parseFloat(field.areaHa) || 0.01);
     if (badgeEl) {
-        badgeEl.textContent = `🌾 ${field.name} (${areaHa.toFixed(2)} ha)`;
+        badgeEl.textContent = `🌾 ${field.name} (${realAreaHa.toFixed(2)} ha)`;
     }
 
     const poly = L.polygon(coords, {
