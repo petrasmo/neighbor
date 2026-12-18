@@ -66,6 +66,7 @@ const cabinCtx = {
         isDemoPaused: false,
         field: null,
         widthM: 6.0,
+        boomOffsetM: 2.5,           // + už antenos (m), - prieš anteną (kombainui)
         angleDeg: 90,
         headlandRings: 1,
         shiftOffsetM: 0,
@@ -196,6 +197,14 @@ export function openTractorCabinNavigator(config) {
     cabinCtx.map2d.navQuickAbLayer?.clearLayers();
 
     const widthM = Math.max(1.5, Number(config.widthM || 6.0));
+    const parsedBoomOffset = (config.boomOffsetM !== undefined && config.boomOffsetM !== null)
+        ? Number(config.boomOffsetM)
+        : NaN;
+    const smartDefaultOffset = config.category === 'Kūlimas'
+        ? -2.8
+        : (widthM >= 20 ? 5.5 : (config.category === 'Sėja' ? 4.5 : 2.5));
+    const boomOffsetM = Number.isFinite(parsedBoomOffset) ? parsedBoomOffset : smartDefaultOffset;
+
     const angleDeg = Number(config.angleDeg ?? 90);
     const headlandRings = Number(config.headlandRings ?? 1);
     const shiftOffsetM = Number(config.shiftM ?? 0);
@@ -231,6 +240,7 @@ export function openTractorCabinNavigator(config) {
         isDemoPaused: false,
         field,
         widthM,
+        boomOffsetM,
         angleDeg,
         headlandRings,
         shiftOffsetM,
@@ -319,7 +329,6 @@ function bindNavigatorDomEvents() {
         releaseScreenWakeLock();
         const modal = document.getElementById('tractor-cabin-nav-modal');
         if (modal) modal.style.display = 'none';
-        // Grąžiname Android viršutinę juostą uždarius kabiną
         try { window.JurgisAndroidBridge?.setCabinFullscreen?.(false); } catch (e) {}
     });
 
@@ -346,6 +355,21 @@ function bindNavigatorDomEvents() {
 
     document.getElementById('btn-nav-sec-minus')?.addEventListener('click', () => initSectionsState(cabinCtx, cabinCtx.state.sectionCount - 1));
     document.getElementById('btn-nav-sec-plus')?.addEventListener('click', () => initSectionsState(cabinCtx, cabinCtx.state.sectionCount + 1));
+
+    // 📏 Tik DEMO režime: gyvas padargo atstumo nuo antenos reguliavimas
+    document.getElementById('btn-nav-offset-minus')?.addEventListener('click', () => {
+        if (cabinCtx.state.launchMode !== 'demo') return;
+        cabinCtx.state.boomOffsetM = Math.max(-5.0, +(cabinCtx.state.boomOffsetM - 0.5).toFixed(1));
+        updateBoomOffsetLabelUi();
+        evaluateVirtualSections(cabinCtx, cabinCtx.state.tractorX, cabinCtx.state.tractorY, cabinCtx.state.headingDeg);
+    });
+    document.getElementById('btn-nav-offset-plus')?.addEventListener('click', () => {
+        if (cabinCtx.state.launchMode !== 'demo') return;
+        cabinCtx.state.boomOffsetM = Math.min(12.0, +(cabinCtx.state.boomOffsetM + 0.5).toFixed(1));
+        updateBoomOffsetLabelUi();
+        evaluateVirtualSections(cabinCtx, cabinCtx.state.tractorX, cabinCtx.state.tractorY, cabinCtx.state.headingDeg);
+    });
+
     document.getElementById('btn-nav-sec-auto')?.addEventListener('click', () => {
         cabinCtx.state.sectionAutoControl = !cabinCtx.state.sectionAutoControl;
         updateSectionAutoBtnUi(cabinCtx);
@@ -369,6 +393,8 @@ function bindNavigatorDomEvents() {
     document.getElementById('btn-nav-demo-hardware-cta')?.addEventListener('click', () => {
         if (typeof cabinCtx.state.onOpenHardwareCta === 'function') cabinCtx.state.onOpenHardwareCta();
     });
+
+    document.getElementById('btn-nav-demo-quick-ab')?.addEventListener('click', handleQuickAbClick);
 
     document.getElementById('btn-nav-manual-drive')?.addEventListener('click', () => {
         if (cabinCtx.state.launchMode !== 'demo') return;
@@ -435,6 +461,7 @@ function bindNavigatorDomEvents() {
     document.getElementById('btn-nav-restore-field')?.addEventListener('click', () => {
         if (!originalOpenedField) return;
         const s = cabinCtx.state;
+        const wasDemoRunning = s.isDemoRunning;
         resetBoundaryRecordingState();
         cabinCtx.quickAb.pointA = null;
         cabinCtx.map2d.navQuickAbLayer?.clearLayers();
@@ -449,6 +476,7 @@ function bindNavigatorDomEvents() {
         updatePrimaryDockButtonUi();
         document.getElementById('btn-nav-restore-field')?.classList.add('hidden');
         document.getElementById('nav-extra-controls-bar')?.classList.remove('is-open');
+        if (wasDemoRunning) startDemoDrive(cabinCtx, getDemoHooks());
         showBottomToast(`↩️ Grąžintas pradinis laukas „${originalOpenedField.name}“`);
     });
 
@@ -544,10 +572,6 @@ function applyLaunchModeUi() {
 
     document.querySelectorAll('#nav-extra-controls-bar [data-only-mode]').forEach(el => {
         const target = el.getAttribute('data-only-mode');
-        if (el.id === 'btn-nav-restore-field') {
-            if (!isReal) el.classList.add('hidden');
-            return;
-        }
         el.style.display = (target === cabinCtx.state.launchMode) ? 'inline-flex' : 'none';
     });
 
@@ -577,50 +601,85 @@ function updateLightbarProfileButtonsUi() {
     }
 }
 
+function updateBoomOffsetLabelUi() {
+    const s = cabinCtx.state;
+    const off = Number(s.boomOffsetM ?? 2.5);
+    const lbl = document.getElementById('lbl-nav-boom-offset');
+    if (lbl) {
+        lbl.textContent = `${off > 0 ? '+' : ''}${off.toFixed(1)}m`;
+    }
+    const wEl = document.getElementById('nav-hud-width');
+    if (wEl) {
+        const offTxt = off < -0.05 ? `priek. ${Math.abs(off).toFixed(1)}m` : `+${off.toFixed(1)}m`;
+        wEl.textContent = `${s.widthM.toFixed(1)} m (${offTxt})`;
+    }
+}
+
 function updatePrimaryDockButtonUi() {
     const btn = document.getElementById('btn-nav-primary-action');
     const iconEl = document.getElementById('icon-nav-primary-act');
     const lblEl = document.getElementById('lbl-nav-primary-act');
-    if (!btn || !iconEl || !lblEl) return;
 
-    if (cabinCtx.state.launchMode === 'real') {
+    if (btn && iconEl && lblEl) {
+        if (cabinCtx.state.launchMode === 'real') {
+            if (cabinCtx.quickAb.pointA) {
+                const distM = Math.hypot(
+                    cabinCtx.state.tractorX - cabinCtx.quickAb.pointA.x,
+                    cabinCtx.state.tractorY - cabinCtx.quickAb.pointA.y
+                );
+                const ready = distM >= 5.0;
+                iconEl.textContent = '🅱️';
+                lblEl.textContent = `Taškas B (${Math.round(distM)} m)`;
+                btn.style.background = ready ? '#15803D' : '#92400E';
+                btn.style.color = '#FFFFFF';
+                btn.style.border = ready ? '1.5px solid #86EFAC' : '1.5px solid #FACC15';
+            } else {
+                iconEl.textContent = '🅰️';
+                lblEl.textContent = 'Taškas A';
+                btn.style.background = '#1C241E';
+                btn.style.color = '#E2E8F0';
+                btn.style.border = '1px solid #354539';
+            }
+        } else {
+            if (cabinCtx.manualDrive.active) {
+                iconEl.textContent = '🤖';
+                lblEl.textContent = 'Auto-Demo';
+                btn.style.background = '#0369A1';
+                btn.style.color = '#FFFFFF';
+                btn.style.border = '1px solid #38BDF8';
+            } else if (cabinCtx.state.isDemoPaused) {
+                iconEl.textContent = '▶️';
+                lblEl.textContent = 'Tęsti Demo';
+                btn.style.background = '#15803D';
+                btn.style.color = '#FFFFFF';
+                btn.style.border = '1px solid #4ADE80';
+            } else {
+                iconEl.textContent = '⏸️';
+                lblEl.textContent = 'Pauzė';
+                btn.style.background = '#1C241E';
+                btn.style.color = '#E2E8F0';
+                btn.style.border = '1px solid #354539';
+            }
+        }
+    }
+
+    const demoAbBtn = document.getElementById('btn-nav-demo-quick-ab');
+    if (demoAbBtn) {
         if (cabinCtx.quickAb.pointA) {
             const distM = Math.hypot(
                 cabinCtx.state.tractorX - cabinCtx.quickAb.pointA.x,
                 cabinCtx.state.tractorY - cabinCtx.quickAb.pointA.y
             );
             const ready = distM >= 5.0;
-            iconEl.textContent = '🅱️';
-            lblEl.textContent = `Taškas B (${Math.round(distM)} m)`;
-            btn.style.background = ready ? '#15803D' : '#92400E';
-            btn.style.color = '#FFFFFF';
-            btn.style.border = ready ? '1.5px solid #86EFAC' : '1.5px solid #FACC15';
+            demoAbBtn.textContent = `🅱️ Taškas B (${Math.round(distM)} m)`;
+            demoAbBtn.style.background = ready ? '#15803D' : '#92400E';
+            demoAbBtn.style.color = '#FFFFFF';
+            demoAbBtn.style.borderColor = ready ? '#86EFAC' : '#FACC15';
         } else {
-            iconEl.textContent = '🅰️';
-            lblEl.textContent = 'Taškas A';
-            btn.style.background = '#1C241E';
-            btn.style.color = '#E2E8F0';
-            btn.style.border = '1px solid #354539';
-        }
-    } else {
-        if (cabinCtx.manualDrive.active) {
-            iconEl.textContent = '🤖';
-            lblEl.textContent = 'Auto-Demo';
-            btn.style.background = '#0369A1';
-            btn.style.color = '#FFFFFF';
-            btn.style.border = '1px solid #38BDF8';
-        } else if (cabinCtx.state.isDemoPaused) {
-            iconEl.textContent = '▶️';
-            lblEl.textContent = 'Tęsti Demo';
-            btn.style.background = '#15803D';
-            btn.style.color = '#FFFFFF';
-            btn.style.border = '1px solid #4ADE80';
-        } else {
-            iconEl.textContent = '⏸️';
-            lblEl.textContent = 'Pauzė';
-            btn.style.background = '#1C241E';
-            btn.style.color = '#E2E8F0';
-            btn.style.border = '1px solid #354539';
+            demoAbBtn.textContent = '🅰️ Taškas A';
+            demoAbBtn.style.background = '#1C241E';
+            demoAbBtn.style.color = '#FEF08A';
+            demoAbBtn.style.borderColor = '#FACC15';
         }
     }
 }
@@ -766,6 +825,7 @@ function handleQuickAbClick() {
     }
 
     document.getElementById('btn-nav-restore-field')?.classList.remove('hidden');
+    if (s.isDemoRunning) startDemoDrive(cabinCtx, getDemoHooks());
     playCabinTone('tramline', s.soundEnabled);
     showBottomToast(`🅱️ A–B linijos perbraižytos (${newAngle}° • ${Math.round(baseDist)} m bazė)!`);
 }
@@ -873,8 +933,7 @@ function updateNavigatorHeaderUi() {
     const s = cabinCtx.state;
     const tEl = document.getElementById('cabin-nav-title');
     if (tEl) tEl.textContent = `${s.title} (${s.widthM} m)`;
-    const wEl = document.getElementById('nav-hud-width');
-    if (wEl) wEl.textContent = `${s.widthM.toFixed(1)} m`;
+    updateBoomOffsetLabelUi();
     const cm = Math.round(s.shiftOffsetM * 100);
     const shiftEl = document.getElementById('lbl-shift-offset');
     if (shiftEl) shiftEl.textContent = `Poslinkis: ${cm > 0 ? '+' : ''}${cm} cm`;
@@ -899,7 +958,6 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHea
 
     const isRealLive = s.launchMode === 'real' && forcedPassIdx === null && !cabinCtx.manualDrive.active;
 
-    // Lengvas pozicijos išlyginimas realiame režime (nuima 10 Hz stogo vibraciją be vėlavimo)
     if (isRealLive && s.kalmanLat !== null && s.kalmanLng !== null) {
         const posAlpha = s.gpsAccuracyM <= 0.25 ? 0.65 : 0.40;
         lat = s.kalmanLat + posAlpha * (lat - s.kalmanLat);
@@ -911,7 +969,6 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHea
 
     const xy = latLngToLocalXY(lat, lng, cabinCtx.geo.fieldOrigin);
 
-    // Stabilus krypties (heading) apskaičiavimas – stovint ar važiuojant lėtai 3D vaizdas nesiūbuoja
     if (gpsHeadingDeg !== null && Number.isFinite(gpsHeadingDeg) && (speedKmh >= 1.8 || cabinCtx.manualDrive.active)) {
         const hAlpha = isRealLive ? 0.30 : 1.0;
         s.targetHeadingDeg = blendAngleDeg(s.targetHeadingDeg, gpsHeadingDeg, hAlpha);
@@ -968,7 +1025,6 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHea
                 }
             });
 
-            // Vagų perjungimo histerezė – neleidžia mirgėti ties riba tarp dviejų vagų
             if (isRealLive && s.currentPassIdx >= 0 && s.currentPassIdx < s.segments.length && bestIdx !== s.currentPassIdx) {
                 const curSc = calcSignedCrossTrack(lat, lng, s.segments[s.currentPassIdx], s.targetHeadingDeg, cosLat);
                 const curAbs = Math.abs(curSc);
@@ -1048,7 +1104,6 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHea
     }
 }
 
-// 🛰️ ANDROID RTK TILTAS (visada kaupia paskutinę koordinatę patikrai prieš atidarant)
 window.onJurgisNativeGps = (lat, lng, acc, spdKmh, headingDeg, fixLabel) => {
     const numLat = Number(lat), numLng = Number(lng);
     if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return;
@@ -1137,7 +1192,6 @@ function startRealCabinGps(initialPos = null) {
         updateLightbarHud(cabinCtx, s.smoothedCrossTrackM, false, true);
     }
 
-    // Teltonika 4G GPS srautas (aktyvus, kai negaunamas naujesnis RTK paketas)
     teltonikaListenerRef = (ev) => {
         if (!isNativeRtkActive || cabinCtx.state.launchMode !== 'real') return;
         if (Date.now() - lastNativeGpsMs < 3000) return;
@@ -1154,12 +1208,11 @@ function startRealCabinGps(initialPos = null) {
     };
     window.addEventListener('jurgis:teltonika-gps', teltonikaListenerRef);
 
-    // Telefono / Planšetės GPS srautas (tik kai vartotojas patvirtino tęsti be RTK)
     if (s.gpsSource === 'phone' && navigator.geolocation) {
         navWatchId = navigator.geolocation.watchPosition(
             (pos) => {
                 if (!isNativeRtkActive || cabinCtx.state.launchMode !== 'real') return;
-                if (Date.now() - lastNativeGpsMs < 3000) return; // RTK visada turi pirmenybę
+                if (Date.now() - lastNativeGpsMs < 3000) return;
                 const acc = Number(pos.coords.accuracy || 4.0);
                 const spdKmh = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
                 const heading = (pos.coords.heading !== null && Number.isFinite(pos.coords.heading)) ? pos.coords.heading : null;

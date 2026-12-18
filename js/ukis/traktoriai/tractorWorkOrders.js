@@ -187,7 +187,7 @@ function findActiveTeltonikaFix(preferredTractorName = null) {
                 label: `Teltonika 4G GPS (${m.name || 'Technika'})`,
                 lat: c.lat,
                 lng: c.lng,
-                acc: 1.5,
+                acc: 3.5,
                 speedKmh: c.speedKmh,
                 headingDeg: c.headingDeg,
                 ts: c.tsMs || Date.now()
@@ -214,8 +214,8 @@ function updateRealCabinButtonStatusUi() {
     if (hasFreshRtk) {
         const accCm = Math.max(1, Math.round((rtkFix.acc || 0.02) * 100));
         subEl.textContent = rtkFix.acc <= 0.1
-            ? `RTK FIX (±${accCm} cm) • Pasiruošta darbui`
-            : `RTK / GPS prijungtas • Pasiruošta darbui`;
+            ? `JurgisAgro RTK FIX (±${accCm} cm) • Pasiruošta`
+            : `RTK prijungtas • Pasiruošta darbui`;
         if (dotEl) {
             dotEl.style.background = '#4ADE80';
             dotEl.style.boxShadow = '0 0 8px #4ADE80';
@@ -233,7 +233,7 @@ function updateRealCabinButtonStatusUi() {
             dotEl.style.boxShadow = '0 0 8px #38BDF8';
         }
     } else {
-        subEl.textContent = `Tik su RTK / 4G GPS (≤ ${MAX_REAL_CABIN_DISTANCE_M} m nuo lauko)`;
+        subEl.textContent = `Tik su RTK / GPS (≤ ${MAX_REAL_CABIN_DISTANCE_M} m nuo lauko)`;
         if (dotEl) {
             dotEl.style.background = '#94A3B8';
             dotEl.style.boxShadow = 'none';
@@ -254,7 +254,7 @@ export function refreshWorkOrdersTractorDropdown(realMachines = []) {
                 tractorName: m.name || 'Teltonika 4G GPS',
                 lat: c.lat,
                 lng: c.lng,
-                acc: 1.5,
+                acc: 3.5,
                 speedKmh: c.speedKmh,
                 headingDeg: c.headingDeg,
                 ts: c.tsMs || Date.now()
@@ -379,7 +379,7 @@ export function renderTractorWorkOrdersSection() {
                         <span>📤</span> Suplanuoti Lauko Darbą ir Vagas
                     </h3>
                     <p class="text-xs text-slate-400 mt-0.5">
-                        Nustatykite padargo plotį, galulaukę, sėjos ar kitas normas, patikrinkite vagas žemėlapyje, išsaugokite planą arba siųskite į kabiną.
+                        Nustatykite padargo plotį, atstumą nuo antenos, galulaukę ar sėjos normas, patikrinkite vagas žemėlapyje, išsaugokite planą arba siųskite į kabiną.
                     </p>
                 </div>
 
@@ -527,7 +527,7 @@ export function renderTractorWorkOrdersSection() {
                         </div>
                     </div>
 
-                    <!-- 4. PADARGO PLOTIS, GALULAUKĖ IR AUTOTRAC AB KRYPTIES KAMPAS -->
+                    <!-- 4. PADARGO PLOTIS, ATSTUMAS NUO ANTENOS, GALULAUKĖ IR AUTOTRAC AB KAMPAS -->
                     <div class="p-3.5 bg-tractorBg border border-tractorBorder rounded-xl space-y-3">
                         <div class="flex items-center justify-between">
                             <span class="font-extrabold uppercase text-[11px] text-green-400">📐 AutoTrac™ Vagų (AB Linijos) Nustatymas</span>
@@ -536,17 +536,27 @@ export function renderTractorWorkOrdersSection() {
                             </button>
                         </div>
 
-                        <div class="grid grid-cols-2 gap-2.5">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                             <div class="space-y-1">
-                                <label class="text-[11px] font-bold text-slate-300 block">Padargo plotis (m)</label>
+                                <label class="text-[11px] font-bold text-slate-300 block truncate">Padargo plotis (m)</label>
                                 <input id="order-implement-width" type="number" step="0.5" min="1.5" max="48" value="4.0"
                                     class="w-full h-10 bg-tractorSurface border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
                             </div>
                             <div class="space-y-1">
-                                <label class="text-[11px] font-bold text-slate-300 block">Bendra savikaina (€)</label>
+                                <label class="text-[11px] font-bold text-sky-400 block truncate" title="Atstumas nuo RTK antenos iki padargo darbinės linijos (+ už kabinos, − priekyje kombainui)">Nuo antenos (m)</label>
+                                <input id="order-implement-offset" type="number" step="0.1" min="-6" max="15" value="3.0"
+                                    class="w-full h-10 bg-tractorSurface border border-tractorBorder focus:border-sky-400 rounded-xl px-3 font-mono font-bold text-sky-300 outline-none">
+                            </div>
+                            <div class="space-y-1">
+                                <label class="text-[11px] font-bold text-slate-300 block truncate">Savikaina (€)</label>
                                 <input id="order-cost-input" type="number" step="1" value="0"
                                     class="w-full h-10 bg-tractorSurface border border-tractorBorder rounded-xl px-3 font-mono font-bold text-amber-500 outline-none">
                             </div>
+                        </div>
+
+                        <div id="lbl-implement-offset-hint" class="text-[10.5px] text-slate-400 bg-tractorSurface/60 border border-tractorBorder/50 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                            <span>📍 Pakabinamas padargas <strong class="text-sky-400 font-mono">3.0 m</strong> UŽ RTK antenos</span>
+                            <span class="text-[10px] text-slate-500 whitespace-nowrap">+ už galo • − priekyje</span>
                         </div>
 
                         <div class="space-y-1">
@@ -654,7 +664,7 @@ export function renderTractorWorkOrdersSection() {
                                     </span>
                                 </div>
                                 <span id="lbl-cabin-real-status" class="text-[11px] font-semibold block truncate" style="color: #DCFCE7;">
-                                    Tik su RTK / 4G GPS (≤ 100 m nuo lauko)
+                                    Tik su RTK / GPS (≤ 100 m nuo lauko)
                                 </span>
                             </div>
                         </button>
@@ -759,6 +769,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
     const prodInp = document.getElementById('order-product-input');
     const rateInp = document.getElementById('order-rate-input');
     const widthInp = document.getElementById('order-implement-width');
+    const offsetInp = document.getElementById('order-implement-offset');
     const costInp = document.getElementById('order-cost-input');
     const angleSlider = document.getElementById('order-ab-angle-slider');
     const angleLbl = document.getElementById('lbl-ab-angle-val');
@@ -781,6 +792,22 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
     const seedStarterBox = document.getElementById('box-seed-starter-fert');
     const seedFertRateInp = document.getElementById('seed-order-fert-rate');
     const seedFertPriceInp = document.getElementById('seed-order-fert-price');
+
+    const updateImplementOffsetHint = () => {
+        const el = document.getElementById('lbl-implement-offset-hint');
+        if (!el) return;
+        const v = parseFloat(offsetInp?.value);
+        const safeV = Number.isFinite(v) ? v : 3.0;
+        let desc = '';
+        if (safeV < -0.05) {
+            desc = `🌾 Priekinis padargas / pjaunamoji <strong class="text-amber-400 font-mono">${Math.abs(safeV).toFixed(1)} m</strong> PRIEŠ RTK anteną`;
+        } else if (safeV >= 3.8) {
+            desc = `🚜 Prikabinamas padargas <strong class="text-sky-400 font-mono">${safeV.toFixed(1)} m</strong> UŽ RTK antenos`;
+        } else {
+            desc = `📍 Pakabinamas padargas <strong class="text-sky-400 font-mono">${safeV.toFixed(1)} m</strong> UŽ RTK antenos`;
+        }
+        el.innerHTML = `<span>${desc}</span><span class="text-[10px] text-slate-500 whitespace-nowrap">+ už galo • − priekyje</span>`;
+    };
 
     const loadLiveMarketAndClassifier = async () => {
         try {
@@ -848,17 +875,21 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         return fields.find(f => f.id === fId) || fields[0] || null;
     };
 
-    const buildCabinNavigatorConfig = (f, extra = {}) => ({
-        field: f,
-        widthM: parseFloat(widthInp?.value) || 4.0,
-        angleDeg: parseInt(angleSlider?.value || '90', 10),
-        headlandRings: parseInt(headlandSel?.value || '1', 10),
-        shiftM: parseFloat(shiftInp?.value || '0') || 0,
-        tramlineEveryN: currentPreviewMetrics.tramlineEveryN || 0,
-        category: catSel?.value || 'Lauko darbas',
-        title: `${catSel?.value || 'Darbas'} • ${f?.name || 'Laukas'}`,
-        ...extra
-    });
+    const buildCabinNavigatorConfig = (f, extra = {}) => {
+        const parsedOffset = parseFloat(offsetInp?.value);
+        return {
+            field: f,
+            widthM: parseFloat(widthInp?.value) || 4.0,
+            boomOffsetM: Number.isFinite(parsedOffset) ? parsedOffset : 3.0,
+            angleDeg: parseInt(angleSlider?.value || '90', 10),
+            headlandRings: parseInt(headlandSel?.value || '1', 10),
+            shiftM: parseFloat(shiftInp?.value || '0') || 0,
+            tramlineEveryN: currentPreviewMetrics.tramlineEveryN || 0,
+            category: catSel?.value || 'Lauko darbas',
+            title: `${catSel?.value || 'Darbas'} • ${f?.name || 'Laukas'}`,
+            ...extra
+        };
+    };
 
     const recalculateAllPreview = () => {
         const f = getActiveTargetField();
@@ -997,6 +1028,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
 
     await loadLiveMarketAndClassifier();
     populateSelects();
+    updateImplementOffsetHint();
     updateRealCabinButtonStatusUi();
 
     if (rtkStatusPollTimer) clearInterval(rtkStatusPollTimer);
@@ -1010,6 +1042,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
     }, 2500);
 
     tractorSel?.addEventListener('change', updateRealCabinButtonStatusUi);
+    offsetInp?.addEventListener('input', updateImplementOffsetHint);
 
     document.querySelector('.tractor-subtab-btn[data-subtab="orders"]')?.addEventListener('click', () => {
         setTimeout(() => {
@@ -1032,30 +1065,37 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
                 fieldWrap?.classList.add('hidden');
                 vraBox?.classList.remove('hidden');
                 if (widthInp) widthInp.value = "24.0";
+                if (offsetInp) offsetInp.value = "5.5";
             } else if (val === 'Sėja') {
                 seedBox?.classList.remove('hidden');
                 seedLogisticsBox?.classList.remove('hidden');
                 if (widthInp) widthInp.value = "6.0";
+                if (offsetInp) offsetInp.value = "4.5";
             } else {
                 stdBox?.classList.remove('hidden');
                 if (val === 'Žemės dirbimas') {
                     if (prodInp) prodInp.value = "Arimas verčiamu plūgu";
                     if (rateInp) rateInp.value = "22 cm gylis";
                     if (widthInp) widthInp.value = "4.0";
+                    if (offsetInp) offsetInp.value = "3.0";
                 } else if (val === 'Kūlimas') {
                     if (prodInp) prodInp.value = "Javų kūlimas (pjaunamoji 10.7 m)";
                     if (rateInp) rateInp.value = "6.8 t/ha";
                     if (widthInp) widthInp.value = "10.7";
+                    if (offsetInp) offsetInp.value = "-2.8";
                 } else if (val === 'Purškimas') {
                     if (prodInp) prodInp.value = "Herbicidas + Mikroelementai";
                     if (rateInp) rateInp.value = "200 l/ha";
                     if (widthInp) widthInp.value = "24.0";
+                    if (offsetInp) offsetInp.value = "5.5";
                 } else if (val === 'Tręšimas') {
                     if (prodInp) prodInp.value = "Amonio salietra (N34)";
                     if (rateInp) rateInp.value = "250 kg/ha";
                     if (widthInp) widthInp.value = "24.0";
+                    if (offsetInp) offsetInp.value = "2.5";
                 }
             }
+            updateImplementOffsetHint();
             recalculateAllPreview();
         };
     }
@@ -1123,6 +1163,8 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const category = catSel?.value || 'Žemės dirbimas';
         const workDate = document.getElementById('order-date-input')?.value || new Date().toISOString().split('T')[0];
         const widthM = parseFloat(widthInp?.value) || 4.0;
+        const parsedOffset = parseFloat(offsetInp?.value);
+        const implementOffsetM = Number.isFinite(parsedOffset) ? parsedOffset : 3.0;
         const costEur = parseFloat(costInp?.value) || currentPreviewMetrics.totalCostEur || 0;
         const angleDeg = parseInt(angleSlider?.value || '90', 10);
         const headlandRings = parseInt(headlandSel?.value || '1', 10);
@@ -1266,12 +1308,13 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
             headlandRings: headlandRings,
             shiftM: shiftM,
             implementWidthM: widthM,
+            implementOffsetM: implementOffsetM,
             passesCount: currentPreviewMetrics.passesCount,
             distanceKm: currentPreviewMetrics.distanceKm,
             fuelLiters: currentPreviewMetrics.fuelLiters,
             fileName: fileName,
             ...extraSeedingData,
-            notes: `Technika: ${tractorName} • AB kryptis: ${angleDeg}°${headlandRings > 0 ? ` • Galulaukė: ${headlandRings} r.` : ''}${shiftM !== 0 ? ` • Poslinkis: ${shiftM > 0 ? '+' : ''}${shiftM} m` : ''} (${currentPreviewMetrics.passesCount} vagos, ~${currentPreviewMetrics.fuelLiters} L kuro). ${seedingNotePart}${userNotes}`.trim(),
+            notes: `Technika: ${tractorName} • AB kryptis: ${angleDeg}° • Nuo antenos: ${implementOffsetM} m${headlandRings > 0 ? ` • Galulaukė: ${headlandRings} r.` : ''}${shiftM !== 0 ? ` • Poslinkis: ${shiftM > 0 ? '+' : ''}${shiftM} m` : ''} (${currentPreviewMetrics.passesCount} vagos, ~${currentPreviewMetrics.fuelLiters} L kuro). ${seedingNotePart}${userNotes}`.trim(),
             status: isSendNow ? 'in_progress' : 'planned',
             loggedToJournal: false,
             createdAt: new Date().toISOString()
@@ -1292,6 +1335,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
                     headlandRings: headlandRings,
                     shiftM: shiftM,
                     implementWidthM: widthM,
+                    implementOffsetM: implementOffsetM,
                     updatedAt: new Date().toISOString()
                 };
             }
@@ -1411,7 +1455,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         }
     });
 
-    listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl);
+    listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, offsetInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl);
 }
 
 async function resolveRealCabinGpsPosition(selectedTractorName, selectedBrandKey) {
@@ -1526,7 +1570,6 @@ function getDistanceToFieldPolygonMeters(lat, lng, polygonCoordinates) {
     const polyM = coords.map(([la, lo]) => toM(la, lo));
     const [px, py] = toM(lat, lng);
 
-    // 1. Jei taškas jau lauko viduje ➔ atstumas 0 m
     let inside = false;
     for (let i = 0, j = polyM.length - 1; i < polyM.length; j = i++) {
         const xi = polyM[i][0], yi = polyM[i][1];
@@ -1536,7 +1579,6 @@ function getDistanceToFieldPolygonMeters(lat, lng, polygonCoordinates) {
     }
     if (inside) return 0;
 
-    // 2. Artimiausias atstumas iki bet kurios lauko ribos kraštinės
     let minDist = Infinity;
     for (let i = 0; i < polyM.length; i++) {
         const [ax, ay] = polyM[i];
@@ -1940,7 +1982,7 @@ function drawAbPreviewForField(field, widthM, angleDeg, category, tramlineWidthM
     setTxt('prev-stat-fuel-price-src', liveDieselPriceEurL ? `ORLEN: ${liveDieselPriceEurL.toFixed(3)} €/l` : `Kuro kaina: ${dieselPriceUsed.toFixed(2)} €/l`);
 }
 
-function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl) {
+function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, offsetInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl) {
     if (!currentUser) return;
     if (unsubscribeFieldsTasks) unsubscribeFieldsTasks();
     if (unsubscribeDeereTasks) unsubscribeDeereTasks();
@@ -2033,6 +2075,10 @@ function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, 
 
                 if (fieldSel) fieldSel.value = f.id;
                 if (widthInp && task.implementWidthM) widthInp.value = task.implementWidthM;
+                if (offsetInp && task.implementOffsetM !== undefined) {
+                    offsetInp.value = task.implementOffsetM;
+                    offsetInp.dispatchEvent(new Event('input'));
+                }
                 if (angleSlider && task.angleDeg !== undefined) angleSlider.value = task.angleDeg;
                 if (angleLbl && task.angleDeg !== undefined) angleLbl.textContent = `${task.angleDeg}° (Išsaugotas planas)`;
                 if (headlandSel && task.headlandRings !== undefined) headlandSel.value = String(task.headlandRings);
@@ -2135,6 +2181,7 @@ async function sendPlannedTaskToTractorCabin(fieldId, taskId) {
                 headlandRings: targetTask.headlandRings !== undefined ? targetTask.headlandRings : 1,
                 shiftM: targetTask.shiftM || 0,
                 implementWidthM: targetTask.implementWidthM || 4.0,
+                implementOffsetM: targetTask.implementOffsetM !== undefined ? targetTask.implementOffsetM : 3.0,
                 updatedAt: new Date().toISOString()
             }
         });

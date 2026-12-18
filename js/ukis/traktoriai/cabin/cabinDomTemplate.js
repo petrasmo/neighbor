@@ -23,6 +23,7 @@ export function ensureNavigatorDomStructure() {
             .jd-mode-pill.is-real { background:rgba(22,163,74,0.22); color:#86EFAC; border:1px solid #4ADE80; }
             .jd-mode-pill.is-demo { background:rgba(14,165,233,0.18); color:#7DD3FC; border:1px solid #38BDF8; }
             .jd-calm-btn { height:32px; padding:0 10px; border-radius:8px; background:#1C241E; border:1px solid #324035; color:#CBD5E1 !important; font-size:11px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:5px; white-space:nowrap; }
+            .jd-calm-btn.hidden { display:none !important; }
             .jd-calm-btn:active { background:#2A362D; }
             .jd-extra-settings { display:none; flex-wrap:wrap; align-items:center; gap:7px; margin-top:7px; padding:8px 10px; background:#151C17; border:1px solid #2C3A2F; border-radius:10px; }
             .jd-extra-settings.is-open { display:flex; }
@@ -114,21 +115,25 @@ export function ensureNavigatorDomStructure() {
                     </div>
                 </div>
 
-                <!-- ⚙️ IŠSKLEIDŽIAMI ĮRANKIAI (RODOMI TIK ATITINKAMO REŽIMO MYGTUKAI) -->
+                <!-- ⚙️ IŠSKLEIDŽIAMI ĮRANKIAI -->
                 <div id="nav-extra-controls-bar" class="jd-extra-settings">
-                    <!-- REALIAM REŽIMUI -->
                     <button type="button" id="btn-nav-start-boundary-rec" class="jd-calm-btn" data-only-mode="real">📍 Apvažiuoti lauką</button>
-                    <button type="button" id="btn-nav-restore-field" class="hidden jd-calm-btn" data-only-mode="real">↩️ Pradinis laukas</button>
-
-                    <!-- DEMO REŽIMUI -->
+                    <button type="button" id="btn-nav-restore-field" class="hidden jd-calm-btn">↩️ Pradinis laukas</button>
                     <button type="button" id="btn-nav-demo-headland" class="jd-calm-btn" data-only-mode="demo">🔄 Galulaukė: ON</button>
 
-                    <!-- BENDRI KALIBRAVIMO / PADARGO NUSTATYMAI -->
                     <div class="jd-tool-group">
                         <span class="text-[11px] font-bold text-slate-300">Sekcijos:</span>
                         <button type="button" id="btn-nav-sec-minus" class="px-2 py-0.5 rounded text-xs font-black cursor-pointer" style="background:#1C241E;color:#FFFFFF;">−</button>
                         <strong id="lbl-nav-sec-count" class="font-mono text-xs text-green-400 px-1">5</strong>
                         <button type="button" id="btn-nav-sec-plus" class="px-2 py-0.5 rounded text-xs font-black cursor-pointer" style="background:#1C241E;color:#FFFFFF;">+</button>
+                    </div>
+
+                    <!-- 📏 PADARGO ATSTUMAS NUO ANTENOS (TIK DEMO SIMULIATORIUI) -->
+                    <div class="jd-tool-group" data-only-mode="demo" title="Atstumas nuo RTK antenos iki padargo (+ už galo, − priekyje kombainui)">
+                        <span class="text-[11px] font-bold text-sky-300">Nuo ant.:</span>
+                        <button type="button" id="btn-nav-offset-minus" class="px-2 py-0.5 rounded text-xs font-black cursor-pointer" style="background:#1C241E;color:#FFFFFF;">−</button>
+                        <strong id="lbl-nav-boom-offset" class="font-mono text-xs text-sky-400 px-1">+5.5m</strong>
+                        <button type="button" id="btn-nav-offset-plus" class="px-2 py-0.5 rounded text-xs font-black cursor-pointer" style="background:#1C241E;color:#FFFFFF;">+</button>
                     </div>
 
                     <div id="box-nav-lightbar-profile" class="jd-tool-group">
@@ -227,6 +232,9 @@ export function ensureNavigatorDomStructure() {
             <div id="nav-public-demo-bar" style="display:none;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;background:#0F1820;border-top:1px solid #1E3A5F;padding:6px 10px;z-index:40;">
                 <div id="nav-demo-presets-wrap" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;"></div>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <button type="button" id="btn-nav-demo-quick-ab" style="height:30px;padding:0 11px;border-radius:8px;border:1px solid #FACC15;background:#1C241E;color:#FEF08A;font-size:11px;font-weight:900;cursor:pointer;white-space:nowrap;">
+                        🅰️ Taškas A
+                    </button>
                     <button type="button" id="btn-nav-manual-drive" style="height:30px;padding:0 11px;border-radius:8px;border:1px solid #38BDF8;background:#1E293B;color:#E0F2FE;font-size:11px;font-weight:900;cursor:pointer;white-space:nowrap;">
                         🎮 Vairuoti pačiam
                     </button>
@@ -247,7 +255,6 @@ export function ensureNavigatorDomStructure() {
 
             <!-- APATINĖ VALDYMO JUOSTA (4 PATOGŪS PIRŠTUI MYGTUKAI) -->
             <div class="jd-bottom-dock">
-                <!-- 1 mygtukas: REAL = 🅰️ Taškas A / 🅱️ B (m), DEMO = ⏸️ Pauzė / ▶️ Tęsti -->
                 <button type="button" id="btn-nav-primary-action" class="jd-dock-btn" style="background:#1C241E;color:#E2E8F0;border:1px solid #354539;">
                     <span id="icon-nav-primary-act">🅰️</span> <span id="lbl-nav-primary-act">Taškas A</span>
                 </button>

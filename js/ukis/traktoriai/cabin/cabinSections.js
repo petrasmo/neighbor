@@ -3,8 +3,18 @@ import { isPointInLocalPoly, localXYToLatLng } from './cabinGeometry.js';
 import { playCabinTone } from './cabinLightbarAndAudio.js';
 
 export const COVERAGE_CELL_INV = 2; // 0.5 m raiška
-export const BOOM_OFFSET_BACK_M = 2.1;
+export const BOOM_OFFSET_BACK_M = 2.1; // numatytoji atsarginė reikšmė
 export const SELF_SWATH_GRACE_STEPS = 7;
+
+/**
+ * Grąžina padargo darbinės linijos atstumą nuo RTK antenos metrais:
+ *  > 0  = už kabinos (pvz. +2.5 m pakabinamas, +6.0 m prikabinamas purkštuvas)
+ *  < 0  = prieš kabiną (pvz. -2.8 m kombaino pjaunamoji)
+ */
+export function getImplementOffsetM(ctx) {
+    const v = Number(ctx?.state?.boomOffsetM);
+    return Number.isFinite(v) ? v : BOOM_OFFSET_BACK_M;
+}
 
 export function getDefaultSectionCount(widthM) {
     if (widthM >= 24) return 7;
@@ -71,13 +81,16 @@ export function evaluateVirtualSections(ctx, tractorX, tractorY, headingDeg) {
     const count = s.sectionCount;
     const widthM = s.widthM;
     const secW = widthM / count;
+    const boomOffsetM = getImplementOffsetM(ctx);
 
     const rad = (headingDeg * Math.PI) / 180;
     const fwdX = Math.sin(rad), fwdY = Math.cos(rad);
     const rightX = Math.cos(rad), rightY = -Math.sin(rad);
 
-    const boomCx = tractorX - fwdX * (BOOM_OFFSET_BACK_M - 0.35);
-    const boomCy = tractorY - fwdY * (BOOM_OFFSET_BACK_M - 0.35);
+    // 0.35 m į priekį nuo padargo linijos – kad sekcija tiksliai spėtų suveikti ties riba
+    const checkOffsetBackM = boomOffsetM - 0.35;
+    const boomCx = tractorX - fwdX * checkOffsetBackM;
+    const boomCy = tractorY - fwdY * checkOffsetBackM;
 
     const prevStates = s.sectionStates;
     const newStates = new Array(count);
@@ -148,10 +161,11 @@ export function paintGroundSwathBySections(ctx, xy1, xy2, widthM, isTramline) {
     const len = Math.hypot(dx, dy);
     if (len < 0.08) return { activeWidthM: 0, savedWidthM: 0 };
 
+    const boomOffsetM = getImplementOffsetM(ctx);
     const ux = dx / len, uy = dy / len;
     const rx = uy, ry = -ux;
-    const b1x = xy1.x - ux * BOOM_OFFSET_BACK_M, b1y = xy1.y - uy * BOOM_OFFSET_BACK_M;
-    const b2x = xy2.x - ux * BOOM_OFFSET_BACK_M, b2y = xy2.y - uy * BOOM_OFFSET_BACK_M;
+    const b1x = xy1.x - ux * boomOffsetM, b1y = xy1.y - uy * boomOffsetM;
+    const b2x = xy2.x - ux * boomOffsetM, b2y = xy2.y - uy * boomOffsetM;
 
     const count = Math.max(1, s.sectionCount);
     const secW = widthM / count;
