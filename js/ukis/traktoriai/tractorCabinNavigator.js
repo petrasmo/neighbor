@@ -45,14 +45,13 @@ let navWatchId = null;
 let isNativeRtkActive = false;
 let lastNativeGpsMs = 0;
 let latestNativeRtkFix = null;
-let teltonikaListenerRef = null;
 let animFrameId = null;
 let originalOpenedField = null;
 
 const cabinCtx = {
     state: {
         launchMode: 'demo',         // 'real' | 'demo'
-        gpsSource: 'rtk',           // 'rtk' | 'teltonika' | 'phone'
+        gpsSource: 'rtk',           // 'rtk' | 'phone'
         gpsSourceLabel: 'RTK',
         tractorName: '',
         lightbarProfile: 'smooth',  // 'smooth' (±8 cm) | 'precise' (±4 cm)
@@ -223,7 +222,7 @@ export function openTractorCabinNavigator(config) {
         startY = initXY.y;
     }
 
-    const initGpsSource = config.gpsSource || 'rtk';
+    const initGpsSource = config.gpsSource === 'phone' ? 'phone' : 'rtk';
     const initAccuracyMode = (launchMode === 'real' && initGpsSource !== 'rtk') ? 'phone' : 'rtk';
 
     Object.assign(cabinCtx.state, {
@@ -489,7 +488,7 @@ function bindNavigatorDomEvents() {
     document.getElementById('btn-nav-mode-phone')?.addEventListener('click', () => {
         cabinCtx.state.mode = 'phone';
         updateModeButtonsUi();
-        showBottomToast("📡 4G / Standartinio GPS skalė (±20 cm centras)");
+        showBottomToast("📱 Įrenginio GPS skalė (±20 cm centras)");
     });
 
     document.getElementById('btn-nav-mode-rtk')?.addEventListener('click', () => {
@@ -1104,6 +1103,7 @@ function processTractorPosition(lat, lng, speedKmh, forcedPassIdx = null, gpsHea
     }
 }
 
+// 🛰️ ANDROID RTK TILTAS (visada kaupia paskutinę koordinatę patikrai prieš atidarant)
 window.onJurgisNativeGps = (lat, lng, acc, spdKmh, headingDeg, fixLabel) => {
     const numLat = Number(lat), numLng = Number(lng);
     if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return;
@@ -1170,14 +1170,11 @@ function startRealCabinGps(initialPos = null) {
     const rtkHint = window.JurgisAndroidBridge?.openRtkSheet ? ' ⚙' : '';
     const badge = document.getElementById('nav-hud-gps-badge');
     if (badge) {
-        if (s.gpsSource === 'teltonika') {
-            badge.textContent = `📡 Teltonika 4G GPS (~3–5 m • tik orientacijai)${rtkHint}`;
-            badge.style.color = '#FBBF24';
-        } else if (s.gpsSource === 'phone') {
-            badge.textContent = `⚠️ Telefono GPS (~3–5 m • tik orientacijai)${rtkHint}`;
+        if (s.gpsSource === 'phone') {
+            badge.textContent = `⚠️ Įrenginio GPS (~3–5 m • tik orientacijai)${rtkHint}`;
             badge.style.color = '#FBBF24';
         } else {
-            badge.textContent = `🛰️ RTK prisijungęs • Laukiama judėjimo...${rtkHint}`;
+            badge.textContent = `🛰️ JurgisAgro RTK • Laukiama judėjimo...${rtkHint}`;
             badge.style.color = '#4ADE80';
         }
     }
@@ -1192,33 +1189,18 @@ function startRealCabinGps(initialPos = null) {
         updateLightbarHud(cabinCtx, s.smoothedCrossTrackM, false, true);
     }
 
-    teltonikaListenerRef = (ev) => {
-        if (!isNativeRtkActive || cabinCtx.state.launchMode !== 'real') return;
-        if (Date.now() - lastNativeGpsMs < 3000) return;
-        const d = ev?.detail;
-        if (!d || !Number.isFinite(d.lat) || !Number.isFinite(d.lng)) return;
-        if (cabinCtx.state.tractorName && d.tractorName && d.tractorName !== cabinCtx.state.tractorName) return;
-
-        cabinCtx.state.gpsAccuracyM = Number(d.acc || 3.5);
-        if (badge) {
-            badge.textContent = `📡 Teltonika 4G GPS (${d.tractorName}) • ${Number(d.speedKmh || 0).toFixed(1)} km/h${rtkHint}`;
-            badge.style.color = '#FBBF24';
-        }
-        processTractorPosition(d.lat, d.lng, Number(d.speedKmh || 0), null, d.headingDeg ?? null);
-    };
-    window.addEventListener('jurgis:teltonika-gps', teltonikaListenerRef);
-
+    // Įrenginio (telefono / planšetės / kompiuterio) GPS srautas – aktyvus, kai vartotojas patvirtino tęsti be RTK
     if (s.gpsSource === 'phone' && navigator.geolocation) {
         navWatchId = navigator.geolocation.watchPosition(
             (pos) => {
                 if (!isNativeRtkActive || cabinCtx.state.launchMode !== 'real') return;
-                if (Date.now() - lastNativeGpsMs < 3000) return;
+                if (Date.now() - lastNativeGpsMs < 3000) return; // Jei prisijungtų RTK – jis visada pirmoje vietoje
                 const acc = Number(pos.coords.accuracy || 4.0);
                 const spdKmh = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
                 const heading = (pos.coords.heading !== null && Number.isFinite(pos.coords.heading)) ? pos.coords.heading : null;
                 cabinCtx.state.gpsAccuracyM = acc;
                 if (badge) {
-                    badge.textContent = `⚠️ Telefono GPS (±${Math.max(3, Math.round(acc))} m • tik orientacijai)${rtkHint}`;
+                    badge.textContent = `⚠️ Įrenginio GPS (±${Math.max(3, Math.round(acc))} m • tik orientacijai)${rtkHint}`;
                     badge.style.color = '#FBBF24';
                 }
                 processTractorPosition(pos.coords.latitude, pos.coords.longitude, spdKmh, null, heading);
@@ -1250,10 +1232,6 @@ function stopGpsAndDemoOnly() {
     if (navWatchId !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(navWatchId);
         navWatchId = null;
-    }
-    if (teltonikaListenerRef) {
-        window.removeEventListener('jurgis:teltonika-gps', teltonikaListenerRef);
-        teltonikaListenerRef = null;
     }
 }
 

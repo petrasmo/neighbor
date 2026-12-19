@@ -60,21 +60,21 @@ function updateTopCloudPillAndBadges() {
         if (data.isConnected && !data.needsOrgConnection) {
             badges.push(`<span class="text-green-400">🦌 ${data.organization?.name || 'John Deere'}</span>`);
         } else if (data.isConnected && data.needsOrgConnection) {
-            badges.push(`<span class="text-amber-400">🦌 JD (Patvirtinti org.)</span>`);
+            badges.push(`<span class="text-amber-400">🦌 JD</span>`);
         }
         if (data.claas?.isConnected) {
-            badges.push(`<span class="text-lime-400">🟢 CLAAS Connect</span>`);
+            badges.push(`<span class="text-lime-400">🟢 CLAAS</span>`);
         }
         if (confirmedGpsCount > 0) {
             badges.push(`<span class="text-emerald-400">📡 Teltonika (${confirmedGpsCount})</span>`);
         }
 
         if (badges.length > 0) {
-            pill.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-green-500"></span> ${badges.join(' <span class="text-slate-500">•</span> ')}`;
+            pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-green-500 flex-shrink-0"></span> <span class="truncate">${badges.join(' <span class="text-slate-500">•</span> ')}</span>`;
         } else {
             pill.innerHTML = `
-                <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
-                <span class="text-slate-300">📱 JurgisAgro GPS / USB Režimas</span>
+                <span class="w-2 h-2 rounded-full bg-slate-400 flex-shrink-0"></span>
+                <span class="text-slate-300 truncate">📱 GPS / USB</span>
             `;
         }
     }
@@ -134,45 +134,160 @@ export async function initTractorsTab(currentUser, userData) {
     }
 
     container.innerHTML = `
-        <div class="space-y-6 w-full">
+        <style>
+            .tractors-root-wrap {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+                width: 100%;
+            }
+            @media (min-width: 768px) {
+                .tractors-root-wrap {
+                    gap: 18px;
+                }
+            }
+            .tractors-top-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                padding-bottom: 8px;
+                border-bottom: 1px solid var(--border-color);
+                flex-wrap: wrap;
+            }
+            @media (min-width: 768px) {
+                .tractors-top-header {
+                    padding-bottom: 14px;
+                    gap: 14px;
+                }
+            }
+            .tractors-desktop-only {
+                display: none;
+            }
+            .tractors-mobile-only {
+                display: inline;
+            }
+            @media (min-width: 768px) {
+                .tractors-desktop-only {
+                    display: inline-flex;
+                }
+                .tractors-desktop-block {
+                    display: block;
+                }
+                .tractors-mobile-only {
+                    display: none;
+                }
+            }
+            .tractors-desktop-block {
+                display: none;
+            }
+            @media (min-width: 768px) {
+                .tractors-desktop-block {
+                    display: block;
+                }
+            }
+            .tractors-subtabs-bar {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 5px;
+                padding: 5px;
+                border-radius: 14px;
+                width: 100%;
+                box-sizing: border-box;
+            }
+            .tractor-subtab-btn {
+                height: 38px;
+                padding: 0 6px;
+                border-radius: 10px;
+                font-weight: 800;
+                font-size: 11px;
+                text-transform: uppercase;
+                letter-spacing: 0.02em;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 5px;
+                color: #CBD5E1;
+                background: transparent;
+                border: 1px solid transparent;
+                transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+                white-space: nowrap;
+                overflow: hidden;
+            }
+            .tractor-subtab-btn:hover {
+                color: #FFFFFF;
+                background: rgba(255,255,255,0.05);
+            }
+            .tractor-subtab-btn.is-active {
+                background: #2E7D32 !important;
+                color: #FFFFFF !important;
+                border-color: #4ADE80 !important;
+                box-shadow: 0 3px 10px rgba(22, 163, 74, 0.3);
+            }
+            @media (min-width: 768px) {
+                .tractors-subtabs-bar {
+                    gap: 8px;
+                    padding: 6px;
+                    border-radius: 16px;
+                }
+                .tractor-subtab-btn {
+                    height: 44px;
+                    padding: 0 14px;
+                    font-size: 12px;
+                    gap: 7px;
+                }
+            }
+        </style>
+
+        <div class="tractors-root-wrap">
             
-            <!-- VIRŠUTINĖ ANTRAŠTĖ -->
-            <div class="border-b border-tractorBorder pb-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div class="space-y-1">
-                    <div class="inline-flex items-center gap-1.5 bg-green-500/15 border border-green-500/30 text-green-600 dark:text-green-400 text-xs px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
+            <!-- VIRŠUTINĖ ANTRAŠTĖ (KOMPAKTIŠKA 1 EILUTĖ TELEFONE, PILNA KOMPIUTERYJE) -->
+            <div class="tractors-top-header">
+                <div class="space-y-1 min-w-0">
+                    <div class="tractors-desktop-only items-center gap-1.5 bg-green-500/15 border border-green-500/30 text-green-600 dark:text-green-400 text-xs px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
                         <span>🚜</span> Multi-Brand Telemetrija • John Deere • CLAAS • Fendt • Valtra • Case IH
                     </div>
-                    <h2 class="font-oswald text-2xl md:text-3xl font-bold uppercase tracking-wider flex items-center gap-2" style="color: var(--text-main);">
-                        <span>🛰️</span> Savaeigė Technika ir Darbo Užduočių Centras
+                    <h2 class="font-oswald text-base md:text-3xl font-bold uppercase tracking-wider flex items-center gap-1.5 truncate" style="color: var(--text-main);">
+                        <span>🛰️</span>
+                        <span class="tractors-mobile-only">Technika & Darbai</span>
+                        <span class="tractors-desktop-only">Savaeigė Technika ir Darbo Užduočių Centras</span>
                     </h2>
-                    <p class="text-xs md:text-sm text-slate-300">
+                    <p class="tractors-desktop-block text-xs md:text-sm text-slate-300">
                         Pasirinkite savo ūkio traktorių ar kombainą, atverkite jo gyvą GPS telemetrijos pultą arba nusiųskite darbo užduotį į kabiną.
                     </p>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-2 shrink-0">
-                    <button type="button" id="btn-refresh-tractor-cloud" class="h-10 px-3.5 bg-tractorBg hover:bg-tractorSurface border border-tractorBorder rounded-xl text-xs font-bold transition cursor-pointer" style="color: var(--text-main);">
-                        🔄 Sinchronizuoti
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" id="btn-refresh-tractor-cloud" class="h-8 md:h-10 px-2.5 md:px-3.5 bg-tractorBg hover:bg-tractorSurface border border-tractorBorder rounded-xl text-[11px] md:text-xs font-bold transition cursor-pointer flex items-center gap-1" style="color: var(--text-main);" title="Sinchronizuoti">
+                        <span>🔄</span>
+                        <span class="tractors-desktop-only">Sinchronizuoti</span>
                     </button>
-                    <div id="top-cloud-status-pill" class="h-10 px-3.5 bg-tractorSurface border border-tractorBorder rounded-xl flex items-center gap-2 text-xs font-bold text-slate-400">
-                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
-                        <span>Tikrinamas Cloud...</span>
+                    <div id="top-cloud-status-pill" class="h-8 md:h-10 px-2.5 md:px-3.5 bg-tractorSurface border border-tractorBorder rounded-xl flex items-center gap-1.5 text-[11px] md:text-xs font-bold text-slate-400 max-w-[175px] md:max-w-none">
+                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping flex-shrink-0"></span>
+                        <span class="truncate">Cloud...</span>
                     </div>
                 </div>
             </div>
 
-            <!-- 3 VIDINIAI SKIRTUKAI (SUB-TABS) -->
-            <div class="bg-tractorSurface border border-tractorBorder p-1.5 rounded-2xl grid grid-cols-1 md:grid-cols-3 gap-1.5 shadow-lg w-full">
-                <button type="button" data-subtab="telemetry" class="tractor-subtab-btn h-11 px-4 rounded-xl font-extrabold text-xs uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 bg-tractorPrimary text-white shadow">
-                    <span>🚜</span> <span>1. Mano Technikos Parkas (GPS)</span>
+            <!-- 3 VIDINIAI SKIRTUKAI (VISADA 1 HORIZONTALI JUOSTA – IR TELEFONE, IR KOMPIUTERYJE!) -->
+            <div class="tractors-subtabs-bar bg-tractorSurface border border-tractorBorder shadow-lg">
+                <button type="button" data-subtab="telemetry" class="tractor-subtab-btn is-active">
+                    <span>🚜</span>
+                    <span class="tractors-mobile-only truncate">Parkas</span>
+                    <span class="tractors-desktop-only truncate">1. Mano Technikos Parkas (GPS)</span>
                 </button>
-                <button type="button" data-subtab="orders" class="tractor-subtab-btn h-11 px-4 rounded-xl font-extrabold text-xs uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-tractorBg">
-                    <span>📋</span> <span>2. Darbo Užduotys (Dispečerinė)</span>
-                    <span id="badge-orders-count" class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-400 border border-amber-500/40 font-mono">0</span>
+                <button type="button" data-subtab="orders" class="tractor-subtab-btn">
+                    <span>📋</span>
+                    <span class="tractors-mobile-only truncate">Darbai</span>
+                    <span class="tractors-desktop-only truncate">2. Darbo Užduotys (Dispečerinė)</span>
+                    <span id="badge-orders-count" class="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono flex-shrink-0">0</span>
                 </button>
-                <button type="button" data-subtab="brands" class="tractor-subtab-btn h-11 px-4 rounded-xl font-extrabold text-xs uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-tractorBg">
-                    <span>🔗</span> <span>3. Cloud Integracijos (5 Šeimos)</span>
-                    <span id="badge-pending-gps-count" class="hidden px-2 py-0.5 rounded-full text-[10px] bg-green-500 text-slate-950 font-black animate-pulse">📦 1</span>
+                <button type="button" data-subtab="brands" class="tractor-subtab-btn">
+                    <span>🔗</span>
+                    <span class="tractors-mobile-only truncate">Cloud</span>
+                    <span class="tractors-desktop-only truncate">3. Cloud Integracijos (5 Šeimos)</span>
+                    <span id="badge-pending-gps-count" class="hidden px-1.5 py-0.5 rounded-full text-[10px] bg-green-500 text-slate-950 font-black animate-pulse flex-shrink-0">📦 1</span>
                 </button>
             </div>
 
@@ -232,11 +347,7 @@ function setupSubTabsNavigation() {
             activeSubTab = target;
 
             document.querySelectorAll('.tractor-subtab-btn').forEach(b => {
-                if (b.getAttribute('data-subtab') === target) {
-                    b.className = "tractor-subtab-btn h-11 px-4 rounded-xl font-extrabold text-xs uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 bg-tractorPrimary text-white shadow";
-                } else {
-                    b.className = "tractor-subtab-btn h-11 px-4 rounded-xl font-extrabold text-xs uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-tractorBg";
-                }
+                b.classList.toggle('is-active', b.getAttribute('data-subtab') === target);
             });
 
             Object.entries(views).forEach(([k, el]) => {

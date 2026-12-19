@@ -22,13 +22,11 @@ let liveDieselPriceEurL = null;
 let liveFertPriceEurTon = null;
 let loadedCropsList = [];
 
-// Paskutinės žinomos realios technikos (įskaitant Teltonika 4G GPS) būsenos
-let cachedRealMachines = [];
 let rtkStatusPollTimer = null;
 
 const MAX_REAL_CABIN_DISTANCE_M = 100;
 const RTK_FRESHNESS_MS = 15000;
-const TELTONIKA_FRESHNESS_MS = 10 * 60 * 1000; // 10 min
+const MAX_DEVICE_GPS_ACCURACY_M = 120; // Atmeta netikslų kompiuterio IP vietos nustatymą (km)
 
 let currentPreviewMetrics = {
     passesCount: 0,
@@ -66,135 +64,10 @@ let cachedCloudTasks = [];
 let cachedFieldTasks = [];
 let pendingSubmitAction = 'planned'; // 'planned' | 'send_now'
 
-function extractMachineCoords(m) {
-    if (!m || typeof m !== 'object') return null;
-    const rawLat =
-        m.lat ??
-        m.latitude ??
-        m.lastLat ??
-        m.gps?.lat ??
-        m.gps?.latitude ??
-        m.location?.lat ??
-        m.location?.latitude ??
-        m.position?.lat ??
-        m.position?.latitude ??
-        m.telemetry?.lat ??
-        m.telemetry?.latitude ??
-        (Array.isArray(m.coords) ? m.coords[0] : null);
-
-    const rawLng =
-        m.lng ??
-        m.lon ??
-        m.longitude ??
-        m.lastLng ??
-        m.lastLon ??
-        m.gps?.lng ??
-        m.gps?.lon ??
-        m.gps?.longitude ??
-        m.location?.lng ??
-        m.location?.lon ??
-        m.location?.longitude ??
-        m.position?.lng ??
-        m.position?.lon ??
-        m.position?.longitude ??
-        m.telemetry?.lng ??
-        m.telemetry?.lon ??
-        m.telemetry?.longitude ??
-        (Array.isArray(m.coords) ? m.coords[1] : null);
-
-    const lat = Number(rawLat);
-    const lng = Number(rawLng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    if (Math.abs(lat) < 0.001 && Math.abs(lng) < 0.001) return null;
-
-    const rawSpeed =
-        m.speedKmh ??
-        m.speed ??
-        m.gps?.speedKmh ??
-        m.gps?.speed ??
-        m.telemetry?.speedKmh ??
-        m.telemetry?.speed ??
-        0;
-
-    const rawHeading =
-        m.headingDeg ??
-        m.heading ??
-        m.course ??
-        m.angle ??
-        m.gps?.heading ??
-        m.telemetry?.heading ??
-        null;
-
-    const rawTs =
-        m.lastSeenMs ??
-        m.timestampMs ??
-        m.updatedAtMs ??
-        m.lastSeen ??
-        m.updatedAt ??
-        m.timestamp ??
-        m.gps?.updatedAt ??
-        m.telemetry?.timestamp ??
-        null;
-
-    let tsMs = null;
-    if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
-        tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
-    } else if (typeof rawTs === 'string') {
-        const parsed = Date.parse(rawTs);
-        if (Number.isFinite(parsed)) tsMs = parsed;
-    } else if (rawTs && typeof rawTs.toMillis === 'function') {
-        tsMs = rawTs.toMillis();
-    } else if (rawTs && typeof rawTs.seconds === 'number') {
-        tsMs = rawTs.seconds * 1000;
-    }
-
-    const isExplicitlyOffline = m.isOnline === false || m.online === false || m.status === 'offline';
-    const isStale = tsMs !== null && (Date.now() - tsMs > TELTONIKA_FRESHNESS_MS);
-
-    return {
-        lat,
-        lng,
-        speedKmh: Number.isFinite(Number(rawSpeed)) ? Number(rawSpeed) : 0,
-        headingDeg: (rawHeading !== null && rawHeading !== undefined && Number.isFinite(Number(rawHeading))) ? Number(rawHeading) : null,
-        tsMs,
-        isOnline: !isExplicitlyOffline && !isStale
-    };
-}
-
 function getSelectedTractorInfo() {
     const raw = document.getElementById('order-tractor-select')?.value || 'Ūkio Traktorius (USB)|universal';
     const [tractorName, brandKey] = raw.split('|');
     return { tractorName: tractorName || 'Ūkio Traktorius', brandKey: brandKey || 'universal' };
-}
-
-function findActiveTeltonikaFix(preferredTractorName = null) {
-    const gpsMachines = cachedRealMachines.filter(m => m && m.isJurgisGps);
-    if (gpsMachines.length === 0) return null;
-
-    const ordered = preferredTractorName
-        ? [
-            ...gpsMachines.filter(m => m.name === preferredTractorName),
-            ...gpsMachines.filter(m => m.name !== preferredTractorName)
-        ]
-        : gpsMachines;
-
-    for (const m of ordered) {
-        const c = extractMachineCoords(m);
-        if (c && c.isOnline) {
-            return {
-                source: 'teltonika',
-                tractorName: m.name || 'Teltonika 4G GPS',
-                label: `Teltonika 4G GPS (${m.name || 'Technika'})`,
-                lat: c.lat,
-                lng: c.lng,
-                acc: 3.5,
-                speedKmh: c.speedKmh,
-                headingDeg: c.headingDeg,
-                ts: c.tsMs || Date.now()
-            };
-        }
-    }
-    return null;
 }
 
 function updateRealCabinButtonStatusUi() {
@@ -206,16 +79,11 @@ function updateRealCabinButtonStatusUi() {
     const rtkBridgeOn = !!(window.JurgisAndroidBridge && typeof window.JurgisAndroidBridge.isRtkConnected === 'function' && window.JurgisAndroidBridge.isRtkConnected());
     const hasFreshRtk = !!(rtkFix && (Date.now() - rtkFix.ts <= RTK_FRESHNESS_MS));
 
-    const { tractorName, brandKey } = getSelectedTractorInfo();
-    const teltonikaFix = brandKey === 'jurgis_gps'
-        ? findActiveTeltonikaFix(tractorName)
-        : findActiveTeltonikaFix(null);
-
     if (hasFreshRtk) {
         const accCm = Math.max(1, Math.round((rtkFix.acc || 0.02) * 100));
         subEl.textContent = rtkFix.acc <= 0.1
             ? `JurgisAgro RTK FIX (±${accCm} cm) • Pasiruošta`
-            : `RTK prijungtas • Pasiruošta darbui`;
+            : `JurgisAgro RTK prijungtas • Pasiruošta`;
         if (dotEl) {
             dotEl.style.background = '#4ADE80';
             dotEl.style.boxShadow = '0 0 8px #4ADE80';
@@ -226,14 +94,8 @@ function updateRealCabinButtonStatusUi() {
             dotEl.style.background = '#FACC15';
             dotEl.style.boxShadow = '0 0 8px #FACC15';
         }
-    } else if (teltonikaFix) {
-        subEl.textContent = `4G GPS: ${teltonikaFix.tractorName} • ≤ ${MAX_REAL_CABIN_DISTANCE_M} m`;
-        if (dotEl) {
-            dotEl.style.background = '#38BDF8';
-            dotEl.style.boxShadow = '0 0 8px #38BDF8';
-        }
     } else {
-        subEl.textContent = `Tik su RTK / GPS (≤ ${MAX_REAL_CABIN_DISTANCE_M} m nuo lauko)`;
+        subEl.textContent = `RTK (±2 cm) arba Įrenginio GPS (≤ ${MAX_REAL_CABIN_DISTANCE_M} m)`;
         if (dotEl) {
             dotEl.style.background = '#94A3B8';
             dotEl.style.boxShadow = 'none';
@@ -241,39 +103,172 @@ function updateRealCabinButtonStatusUi() {
     }
 }
 
-export function refreshWorkOrdersTractorDropdown(realMachines = []) {
-    cachedRealMachines = Array.isArray(realMachines) ? realMachines : [];
+// 📱 BOTTOM SHEET KABINOS GPS / RTK PATIKRAI IR ĮSPĖJIMAMS
+function openCabinGuardBottomSheet({
+    icon = '📡',
+    title = '',
+    bodyHtml = '',
+    primaryLabel = 'Tęsti',
+    primaryVariant = 'sky', // 'sky' | 'amber' | 'green'
+    secondaryLabel = 'Uždaryti',
+    onPrimary = null
+}) {
+    let backdrop = document.getElementById('jurgis-cabin-guard-sheet');
+    if (!backdrop) {
+        const sheetHtml = `
+            <style>
+                #jurgis-cabin-guard-sheet {
+                    position: fixed;
+                    inset: 0;
+                    z-index: 99990;
+                    display: none;
+                    align-items: flex-end;
+                    justify-content: center;
+                    background: rgba(5, 10, 7, 0.72);
+                    backdrop-filter: blur(5px);
+                    padding: 0;
+                    box-sizing: border-box;
+                }
+                #jurgis-cabin-guard-sheet.is-open {
+                    display: flex;
+                }
+                .jgs-sheet-panel {
+                    width: 100%;
+                    max-width: 520px;
+                    background: #141A16;
+                    border-top: 2px solid #2E4234;
+                    border-left: 1px solid #26362B;
+                    border-right: 1px solid #26362B;
+                    border-radius: 22px 22px 0 0;
+                    padding: 12px 18px 20px 18px;
+                    color: #F8FAFC;
+                    box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.75);
+                    animation: jgsSheetSlideUp 0.2s ease-out;
+                    box-sizing: border-box;
+                }
+                @media (min-width: 640px) {
+                    #jurgis-cabin-guard-sheet {
+                        padding: 16px;
+                    }
+                    .jgs-sheet-panel {
+                        border-bottom: 1px solid #26362B;
+                        border-radius: 22px;
+                        margin-bottom: 10px;
+                    }
+                }
+                @keyframes jgsSheetSlideUp {
+                    from { transform: translateY(44px); opacity: 0; }
+                    to { transform: translateY(0); opacity: 1; }
+                }
+                .jgs-sheet-handle {
+                    width: 44px;
+                    height: 4px;
+                    border-radius: 99px;
+                    background: #3B4D40;
+                    margin: 0 auto 14px auto;
+                }
+                .jgs-sheet-actions {
+                    display: grid;
+                    grid-template-columns: 1fr;
+                    gap: 8px;
+                    margin-top: 16px;
+                }
+                @media (min-width: 440px) {
+                    .jgs-sheet-actions.has-two {
+                        grid-template-columns: 1fr 1.35fr;
+                    }
+                }
+                .jgs-sheet-btn {
+                    height: 44px;
+                    border-radius: 12px;
+                    font-weight: 800;
+                    font-size: 12.5px;
+                    letter-spacing: 0.02em;
+                    cursor: pointer;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 6px;
+                    padding: 0 14px;
+                    transition: filter 0.14s ease, transform 0.08s ease;
+                }
+                .jgs-sheet-btn:hover { filter: brightness(1.07); }
+                .jgs-sheet-btn:active { transform: scale(0.985); }
+            </style>
+            <div id="jurgis-cabin-guard-sheet" role="dialog" aria-modal="true">
+                <div class="jgs-sheet-panel" id="jgs-sheet-panel">
+                    <div class="jgs-sheet-handle"></div>
+                    <div style="text-align:center;">
+                        <div id="jgs-sheet-icon" style="font-size:34px;line-height:1.1;margin-bottom:8px;">📡</div>
+                        <h4 id="jgs-sheet-title" class="font-oswald text-lg sm:text-xl font-bold uppercase tracking-wide" style="color:#FFFFFF;margin:0 0 8px 0;"></h4>
+                        <div id="jgs-sheet-body" style="font-size:12.5px;line-height:1.55;color:#CBD5E1;text-align:left;background:#0E1310;border:1px solid #243329;border-radius:14px;padding:12px 14px;"></div>
+                    </div>
+                    <div id="jgs-sheet-actions" class="jgs-sheet-actions has-two">
+                        <button type="button" id="jgs-sheet-btn-secondary" class="jgs-sheet-btn" style="background:#1E2620;color:#CBD5E1;border:1px solid #354539;">Uždaryti</button>
+                        <button type="button" id="jgs-sheet-btn-primary" class="jgs-sheet-btn" style="background:#0284C7;color:#FFFFFF;border:1px solid #38BDF8;">Tęsti</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.insertAdjacentHTML('beforeend', sheetHtml);
+        backdrop = document.getElementById('jurgis-cabin-guard-sheet');
 
-    // Transliuojame gyvas Teltonika 4G GPS koordinates kabinos navigatoriui
-    if (!window.__jurgisTeltonikaByName) window.__jurgisTeltonikaByName = {};
-    cachedRealMachines.forEach(m => {
-        if (!m || !m.isJurgisGps) return;
-        const c = extractMachineCoords(m);
-        if (c && c.isOnline) {
-            const payload = {
-                tractorName: m.name || 'Teltonika 4G GPS',
-                lat: c.lat,
-                lng: c.lng,
-                acc: 3.5,
-                speedKmh: c.speedKmh,
-                headingDeg: c.headingDeg,
-                ts: c.tsMs || Date.now()
-            };
-            window.__jurgisTeltonikaByName[payload.tractorName] = payload;
-            window.__jurgisTeltonikaLatest = payload;
-            try {
-                window.dispatchEvent(new CustomEvent('jurgis:teltonika-gps', { detail: payload }));
-            } catch (e) {}
+        backdrop.addEventListener('click', (ev) => {
+            if (ev.target === backdrop) backdrop.classList.remove('is-open');
+        });
+    }
+
+    const closeSheet = () => backdrop.classList.remove('is-open');
+
+    document.getElementById('jgs-sheet-icon').textContent = icon;
+    document.getElementById('jgs-sheet-title').textContent = title;
+    document.getElementById('jgs-sheet-body').innerHTML = bodyHtml;
+
+    const btnSec = document.getElementById('jgs-sheet-btn-secondary');
+    const btnPri = document.getElementById('jgs-sheet-btn-primary');
+    const actionsWrap = document.getElementById('jgs-sheet-actions');
+
+    btnSec.textContent = secondaryLabel || 'Uždaryti';
+    btnSec.onclick = closeSheet;
+
+    if (primaryLabel && typeof onPrimary === 'function') {
+        actionsWrap.classList.add('has-two');
+        btnPri.style.display = 'flex';
+        btnPri.textContent = primaryLabel;
+        if (primaryVariant === 'amber') {
+            btnPri.style.background = 'linear-gradient(135deg, #F59E0B 0%, #D97706 100%)';
+            btnPri.style.color = '#0F172A';
+            btnPri.style.border = '1px solid #FDE68A';
+        } else if (primaryVariant === 'green') {
+            btnPri.style.background = 'linear-gradient(135deg, #1B5E20 0%, #2E7D32 100%)';
+            btnPri.style.color = '#FFFFFF';
+            btnPri.style.border = '1px solid #4ADE80';
+        } else {
+            btnPri.style.background = 'linear-gradient(135deg, #0369A1 0%, #0284C7 100%)';
+            btnPri.style.color = '#FFFFFF';
+            btnPri.style.border = '1px solid #38BDF8';
         }
-    });
+        btnPri.onclick = () => {
+            closeSheet();
+            onPrimary();
+        };
+    } else {
+        actionsWrap.classList.remove('has-two');
+        btnPri.style.display = 'none';
+        btnPri.onclick = null;
+    }
 
+    backdrop.classList.add('is-open');
+}
+
+export function refreshWorkOrdersTractorDropdown(realMachines = []) {
     const sel = document.getElementById('order-tractor-select');
     if (!sel) return;
 
     const prevValue = sel.value;
     let machineOptions = '';
-    if (cachedRealMachines.length > 0) {
-        machineOptions = cachedRealMachines.map(m => {
+    if (Array.isArray(realMachines) && realMachines.length > 0) {
+        machineOptions = realMachines.map(m => {
             const isComb = (m.category || '').toLowerCase().includes('combine') || (m.name || '').toLowerCase().includes('kombain') || (m.model || '').toUpperCase().includes('S7') || (m.model || '').toUpperCase().includes('LEXION');
             if (m.isJurgisGps) {
                 return `<option value="${m.name}|jurgis_gps">📡 ${m.name} (JurgisAgro 4G GPS)</option>`;
@@ -311,18 +306,129 @@ export function renderTractorWorkOrdersSection() {
             .work-orders-split {
                 display: grid;
                 grid-template-columns: 1fr;
-                gap: 20px;
+                gap: 14px;
                 width: 100%;
             }
             @media (min-width: 1024px) {
                 .work-orders-split {
-                    grid-template-columns: 490px minmax(0, 1fr);
+                    grid-template-columns: 470px minmax(0, 1fr);
+                    gap: 18px;
+                }
+            }
+            .wo-grid-2 {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px;
+            }
+            .wo-grid-3 {
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 7px;
+            }
+            .wo-grid-4 {
+                display: grid;
+                grid-template-columns: repeat(4, minmax(0, 1fr));
+                gap: 6px;
+            }
+            .wo-headland-grid {
+                display: grid;
+                grid-template-columns: 1fr;
+                gap: 9px;
+            }
+            @media (min-width: 520px) {
+                .wo-headland-grid {
+                    grid-template-columns: 1.05fr 1fr;
+                    align-items: start;
+                }
+            }
+            .wo-shift-row {
+                display: grid;
+                grid-template-columns: repeat(5, minmax(0, 1fr));
+                gap: 4px;
+                width: 100%;
+            }
+            .wo-shift-btn {
+                height: 34px;
+                border-radius: 8px;
+                font-family: monospace;
+                font-weight: 800;
+                font-size: 11px;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                padding: 0 2px;
+                transition: filter 0.12s ease;
+            }
+            .wo-shift-btn:hover { filter: brightness(1.12); }
+            .wo-btn-save {
+                width: 100%;
+                height: 42px;
+                border-radius: 11px;
+                background: #2E7D32 !important;
+                color: #FFFFFF !important;
+                border: 1px solid #4ADE80 !important;
+                font-weight: 800;
+                font-size: 11.5px;
+                text-transform: uppercase;
+                letter-spacing: 0.03em;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 5px;
+                box-shadow: 0 4px 14px rgba(22, 163, 74, 0.25);
+            }
+            .wo-btn-send {
+                width: 100%;
+                height: 42px;
+                border-radius: 11px;
+                background: linear-gradient(135deg, #F59E0B 0%, #D97706 100%) !important;
+                color: #0F172A !important;
+                border: 1px solid #FDE68A !important;
+                font-weight: 900;
+                font-size: 11.5px;
+                text-transform: uppercase;
+                letter-spacing: 0.03em;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 5px;
+                box-shadow: 0 4px 14px rgba(245, 158, 11, 0.28);
+            }
+            .wo-btn-save:hover, .wo-btn-send:hover { filter: brightness(1.07); }
+            .wo-preview-map {
+                width: 100%;
+                height: 230px;
+                min-height: 230px;
+                border-radius: 14px;
+                overflow: hidden;
+                border: 1.5px solid var(--border-color);
+                background: #0f1712;
+                position: relative;
+                z-index: 10;
+            }
+            @media (min-width: 640px) {
+                .wo-preview-map {
+                    height: 300px;
+                    min-height: 300px;
+                }
+            }
+            .wo-stats-grid {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px;
+            }
+            @media (min-width: 640px) {
+                .wo-stats-grid {
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
                 }
             }
             .cabin-launch-grid {
                 display: grid;
                 grid-template-columns: 1fr;
-                gap: 10px;
+                gap: 9px;
             }
             @media (min-width: 640px) {
                 .cabin-launch-grid {
@@ -330,21 +436,17 @@ export function renderTractorWorkOrdersSection() {
                 }
             }
             .cabin-launch-btn {
-                border-radius: 14px;
-                padding: 11px 14px;
+                border-radius: 13px;
+                padding: 10px 12px;
                 text-align: left;
                 display: flex;
                 align-items: center;
-                gap: 11px;
+                gap: 10px;
                 cursor: pointer;
-                transition: transform 0.12s ease, filter 0.15s ease, border-color 0.15s ease;
+                transition: transform 0.12s ease, filter 0.15s ease;
             }
-            .cabin-launch-btn:hover {
-                filter: brightness(1.07);
-            }
-            .cabin-launch-btn:active {
-                transform: scale(0.985);
-            }
+            .cabin-launch-btn:hover { filter: brightness(1.07); }
+            .cabin-launch-btn:active { transform: scale(0.985); }
             .cabin-launch-real {
                 background: linear-gradient(135deg, #1B5E20 0%, #2E7D32 100%);
                 border: 1.5px solid #4ADE80;
@@ -358,215 +460,211 @@ export function renderTractorWorkOrdersSection() {
                 box-shadow: 0 6px 18px rgba(14, 165, 233, 0.16);
             }
             .cabin-launch-icon {
-                width: 38px;
-                height: 38px;
+                width: 36px;
+                height: 36px;
                 border-radius: 10px;
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                font-size: 19px;
+                font-size: 18px;
                 flex-shrink: 0;
             }
         </style>
 
         <div class="work-orders-split">
             
-            <!-- KAIRĖ PUSĖ: DARBO UŽDUOTIES FORMA + SĖJOS / AB LINIJŲ KONFIGŪRATORIUS -->
-            <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-5 shadow-xl space-y-4 h-fit">
-                <div class="border-b border-tractorBorder/70 pb-3">
+            <!-- KAIRĖ PUSĖ: KOMPAKTIŠKA DARBO UŽDUOTIES FORMA + AB LINIJŲ KONFIGŪRATORIUS -->
+            <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-3.5 sm:p-4 shadow-xl space-y-3 h-fit">
+                <div class="border-b border-tractorBorder/70 pb-2">
                     <span class="text-[10px] font-black uppercase tracking-widest text-amber-400 block">AutoTrac™ Planavimas & Dispečerinė</span>
-                    <h3 class="font-oswald text-xl font-bold uppercase tracking-wide flex items-center gap-2" style="color: var(--text-main);">
+                    <h3 class="font-oswald text-lg sm:text-xl font-bold uppercase tracking-wide flex items-center gap-2" style="color: var(--text-main);">
                         <span>📤</span> Suplanuoti Lauko Darbą ir Vagas
                     </h3>
-                    <p class="text-xs text-slate-400 mt-0.5">
-                        Nustatykite padargo plotį, atstumą nuo antenos, galulaukę ar sėjos normas, patikrinkite vagas žemėlapyje, išsaugokite planą arba siųskite į kabiną.
-                    </p>
                 </div>
 
-                <form id="form-create-tractor-order" novalidate class="space-y-3.5 text-xs">
+                <form id="form-create-tractor-order" novalidate class="space-y-2.5 text-xs">
                     
-                    <!-- 1. TECHNIKA -->
-                    <div class="space-y-1">
-                        <label class="font-bold uppercase text-slate-300 block">1. Kuriai technikai priskiriame? *</label>
-                        <select id="order-tractor-select" class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-3 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
-                            <option value="Ūkio Traktorius (USB)|universal">📱 Ūkio Traktorius (USB / Kabinos ekranas)</option>
-                        </select>
+                    <!-- 1. TECHNIKA IR 2. DARBO TIPAS -->
+                    <div class="wo-grid-2">
+                        <div class="space-y-1">
+                            <label class="font-bold uppercase text-[10.5px] text-slate-300 block truncate">1. Technika *</label>
+                            <select id="order-tractor-select" class="w-full h-9 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-2.5 font-bold outline-none cursor-pointer text-xs" style="color: var(--text-main);">
+                                <option value="Ūkio Traktorius (USB)|universal">📱 Ūkio Traktorius (USB)</option>
+                            </select>
+                        </div>
+                        <div class="space-y-1">
+                            <label class="font-bold uppercase text-[10.5px] text-slate-300 block truncate">2. Darbo tipas *</label>
+                            <select id="order-category-select" class="w-full h-9 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-2.5 font-bold outline-none cursor-pointer text-xs" style="color: var(--text-main);">
+                                <option value="Žemės dirbimas" selected>🚜 Žemės dirbimas</option>
+                                <option value="Sėja">🌱 Sėja (MTG ir vėžės)</option>
+                                <option value="Kūlimas">🌾 Kūlimas (Kombainas)</option>
+                                <option value="Purškimas">💦 Purškimas (AAP)</option>
+                                <option value="Tręšimas">🧪 Tręšimas</option>
+                                <option value="vra_map">🗺️ VRA žemėlapis (.ZIP)</option>
+                            </select>
+                        </div>
                     </div>
 
-                    <!-- 2. DARBO TIPAS -->
-                    <div class="space-y-1">
-                        <label class="font-bold uppercase text-slate-300 block">2. Darbo tipas (pagal Darbų Žurnalą) *</label>
-                        <select id="order-category-select" class="w-full h-11 bg-tractorBg border border-tractorBorder focus:border-tractorPrimary rounded-xl px-3 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
-                            <option value="Žemės dirbimas" selected>🚜 Žemės dirbimas (Arimas / Skutimas / Kultivavimas)</option>
-                            <option value="Sėja">🌱 Sėja (MTG norma, didmaišiai, bunkeriai ir vėžės)</option>
-                            <option value="Kūlimas">🌾 Kūlimas / Derlius (Javų kūlimas kombainu)</option>
-                            <option value="Purškimas">💦 Purškimas (Augalų apsauga – į NMA AAP žurnalą)</option>
-                            <option value="Tręšimas">🧪 Tręšimas vienoda norma (į NMA Trąšų žurnalą)</option>
-                            <option value="vra_map">🗺️ Tikslusis VRA Tręšimas / Kalkinimas (Pagal žemėlapį .ZIP)</option>
-                        </select>
-                    </div>
-
-                    <!-- 3. LAUKAS (BENDRAS STANDARTINIAMS DARBAMS IR SĖJAI) -->
+                    <!-- 3. LAUKAS -->
                     <div id="box-order-field-wrap" class="space-y-1">
-                        <label class="font-bold uppercase text-green-400 block">3. Pasirinkite Lauką *</label>
-                        <select id="order-field-select" class="w-full h-11 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                        <label class="font-bold uppercase text-[10.5px] text-green-400 block">3. Pasirinkite Lauką *</label>
+                        <select id="order-field-select" class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-bold outline-none cursor-pointer text-xs" style="color: var(--text-main);">
                             <option value="">Kraunami laukai...</option>
                         </select>
                     </div>
 
                     <!-- 3A. JEI PASIRINKTAS VRA ŽEMĖLAPIS -->
-                    <div id="box-order-vra-select" class="space-y-1 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 hidden">
-                        <label class="font-bold uppercase text-amber-400 block">3. Pasirinkite paruoštą VRA projektą *</label>
-                        <select id="order-vra-plan-select" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none cursor-pointer mt-1" style="color: var(--text-main);">
+                    <div id="box-order-vra-select" class="space-y-1 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 hidden">
+                        <label class="font-bold uppercase text-[10.5px] text-amber-400 block">3. Pasirinkite paruoštą VRA projektą *</label>
+                        <select id="order-vra-plan-select" class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-bold outline-none cursor-pointer mt-1" style="color: var(--text-main);">
                             <option value="">Kraunami VRA projektai...</option>
                         </select>
                     </div>
 
                     <!-- 3B. STANDARTINIAI PARAMETRAI -->
-                    <div id="box-order-standard-fields" class="grid grid-cols-2 gap-2.5">
+                    <div id="box-order-standard-fields" class="wo-grid-2">
                         <div class="space-y-1">
-                            <label id="lbl-order-product" class="font-bold uppercase text-slate-300 block">Operacija / Produktas *</label>
+                            <label id="lbl-order-product" class="font-bold uppercase text-[10.5px] text-slate-300 block truncate">Operacija / Produktas *</label>
                             <input id="order-product-input" type="text" value="Arimas verčiamu plūgu"
-                                class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
+                                class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-bold outline-none text-xs" style="color: var(--text-main);">
                         </div>
                         <div class="space-y-1">
-                            <label id="lbl-order-rate" class="font-bold uppercase text-slate-300 block">Gylis / Norma *</label>
+                            <label id="lbl-order-rate" class="font-bold uppercase text-[10.5px] text-slate-300 block truncate">Gylis / Norma *</label>
                             <input id="order-rate-input" type="text" value="22 cm gylis"
-                                class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-mono font-bold outline-none text-xs" style="color: var(--text-main);">
                         </div>
                     </div>
 
                     <!-- 🌱 3C. IŠMANUS SĖJOS KONFIGŪRATORIUS -->
-                    <div id="box-order-seeding-config" class="hidden p-3.5 bg-green-500/10 border border-green-500/40 rounded-xl space-y-3">
-                        <div class="flex items-center justify-between border-b border-green-500/30 pb-2">
-                            <span class="font-extrabold uppercase text-[11px] text-green-500 flex items-center gap-1.5">
-                                <span>🌱</span> <span>Tikslusis Sėjos Planavimas (Iš Pasėlių Klasifikatoriaus)</span>
+                    <div id="box-order-seeding-config" class="hidden p-3 bg-green-500/10 border border-green-500/40 rounded-xl space-y-2.5">
+                        <div class="flex items-center justify-between border-b border-green-500/30 pb-1.5">
+                            <span class="font-extrabold uppercase text-[10.5px] text-green-500 flex items-center gap-1">
+                                <span>🌱</span> <span>Sėjos Planavimas (Klasifikatorius)</span>
                             </span>
                             <strong id="seed-order-calc-rate-badge" class="font-mono font-black text-xs text-green-400">0 kg/ha</strong>
                         </div>
 
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div class="wo-grid-2">
                             <div class="space-y-1">
-                                <label class="text-[11px] font-bold text-slate-300 block">Ką sėjame (Kultūra) *</label>
-                                <select id="seed-order-crop-select" class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
+                                <label class="text-[10.5px] font-bold text-slate-300 block">Kultūra *</label>
+                                <select id="seed-order-crop-select" class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-xl px-2 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
                                     <option value="">Kraunami pasėliai...</option>
                                 </select>
                             </div>
                             <div class="space-y-1">
-                                <label class="text-[11px] font-bold text-slate-300 block">Veislė (nebūtina)</label>
-                                <input id="seed-order-variety" type="text" placeholder="Pvz.: Skagen / KWS Emil"
-                                    class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-bold outline-none" style="color: var(--text-main);">
+                                <label class="text-[10.5px] font-bold text-slate-300 block">Veislė (nebūtina)</label>
+                                <input id="seed-order-variety" type="text" placeholder="Pvz.: Skagen"
+                                    class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 font-bold outline-none" style="color: var(--text-main);">
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-4 gap-2">
-                            <div class="space-y-1">
-                                <label class="text-[10px] font-bold text-slate-300 block truncate">Daigai (mln/ha)</label>
+                        <div class="wo-grid-4">
+                            <div class="space-y-0.5">
+                                <label class="text-[10px] font-bold text-slate-300 block truncate">Daig.(mln)</label>
                                 <input id="seed-order-density" type="number" step="0.05" min="0.1"
-                                    class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                    class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-1.5 font-mono font-bold outline-none" style="color: var(--text-main);">
                             </div>
-                            <div class="space-y-1">
+                            <div class="space-y-0.5">
                                 <label class="text-[10px] font-bold text-slate-300 block truncate">MTG (g)</label>
                                 <input id="seed-order-mtg" type="number" step="0.1" min="1"
-                                    class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                    class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-1.5 font-mono font-bold outline-none" style="color: var(--text-main);">
                             </div>
-                            <div class="space-y-1">
-                                <label class="text-[10px] font-bold text-slate-300 block truncate">Daigum. (%)</label>
+                            <div class="space-y-0.5">
+                                <label class="text-[10px] font-bold text-slate-300 block truncate">Daig. (%)</label>
                                 <input id="seed-order-germ" type="number" step="1" min="50" max="100"
-                                    class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                    class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-1.5 font-mono font-bold outline-none" style="color: var(--text-main);">
                             </div>
-                            <div class="space-y-1">
-                                <label class="text-[10px] font-bold text-slate-300 block truncate">Švarum. (%)</label>
+                            <div class="space-y-0.5">
+                                <label class="text-[10px] font-bold text-slate-300 block truncate">Švar. (%)</label>
                                 <input id="seed-order-purity" type="number" step="0.5" min="70" max="100"
-                                    class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                    class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-1.5 font-mono font-bold outline-none" style="color: var(--text-main);">
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-3 gap-2">
-                            <div class="space-y-1">
-                                <label class="text-[10px] font-bold text-amber-400 block truncate">Sėklos kaina (€/t)</label>
+                        <div class="wo-grid-3">
+                            <div class="space-y-0.5">
+                                <label class="text-[10px] font-bold text-amber-400 block truncate">Kaina (€/t)</label>
                                 <input id="seed-order-price" type="number" step="10" min="0"
-                                    class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold text-amber-400 outline-none">
+                                    class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold text-amber-400 outline-none">
                             </div>
-                            <div class="space-y-1">
-                                <label class="text-[10px] font-bold text-slate-300 block truncate">Sėkladėžė (kg)</label>
+                            <div class="space-y-0.5">
+                                <label class="text-[10px] font-bold text-slate-300 block truncate">Bunker. (kg)</label>
                                 <input id="seed-order-hopper" type="number" step="100" min="200" value="3000"
-                                    class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                    class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold outline-none" style="color: var(--text-main);">
                             </div>
-                            <div class="space-y-1">
-                                <label class="text-[10px] font-bold text-sky-400 block truncate">Vėžės purkšt. (m)</label>
+                            <div class="space-y-0.5">
+                                <label class="text-[10px] font-bold text-sky-400 block truncate">Vėžės (m)</label>
                                 <input id="seed-order-tramline-width" type="number" step="1" min="0" max="48" value="24"
-                                    class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold text-sky-400 outline-none" title="0 = be technologinių vėžių">
+                                    class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold text-sky-400 outline-none" title="0 = be technologinių vėžių">
                             </div>
                         </div>
 
-                        <!-- STARTINĖS TRĄŠOS KARTU SU SĖJA -->
-                        <div class="pt-1 border-t border-green-500/20 space-y-2">
-                            <label class="flex items-center gap-2 cursor-pointer font-bold text-slate-200 select-none">
+                        <div class="pt-1 border-t border-green-500/20 space-y-1.5">
+                            <label class="flex items-center gap-2 cursor-pointer font-bold text-slate-200 select-none text-[11px]">
                                 <input id="seed-order-with-fert" type="checkbox" class="w-4 h-4 accent-tractorPrimary cursor-pointer">
-                                <span>🧪 Sėti kartu su startinėmis NPK trąšomis (dvigubas bunkeris)</span>
+                                <span>🧪 Kartu su startinėmis NPK trąšomis</span>
                             </label>
 
-                            <div id="box-seed-starter-fert" class="hidden grid grid-cols-2 gap-2">
-                                <div class="space-y-1">
+                            <div id="box-seed-starter-fert" class="hidden wo-grid-2">
+                                <div class="space-y-0.5">
                                     <label class="text-[10px] font-bold text-slate-300 block">Trąšų norma (kg/ha)</label>
                                     <input id="seed-order-fert-rate" type="number" step="5" value="150"
-                                        class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                        class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold outline-none" style="color: var(--text-main);">
                                 </div>
-                                <div class="space-y-1">
+                                <div class="space-y-0.5">
                                     <label class="text-[10px] font-bold text-amber-400 block">Trąšų kaina (€/t)</label>
                                     <input id="seed-order-fert-price" type="number" step="5" value="380"
-                                        class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold text-amber-400 outline-none">
+                                        class="w-full h-8 bg-tractorBg border border-tractorBorder rounded-lg px-2 font-mono font-bold text-amber-400 outline-none">
                                 </div>
                             </div>
 
                             <label class="flex items-center gap-2 cursor-pointer text-[11px] text-green-400 font-bold select-none">
                                 <input id="seed-order-update-crop" type="checkbox" checked class="w-4 h-4 accent-tractorPrimary cursor-pointer">
-                                <span>🌾 Užbaigus darbą, automatiškai atnaujinti šio lauko pasėlį pase</span>
+                                <span>🌾 Užbaigus atnaujinti lauko pasėlį pase</span>
                             </label>
                         </div>
                     </div>
 
                     <!-- 4. PADARGO PLOTIS, ATSTUMAS NUO ANTENOS, GALULAUKĖ IR AUTOTRAC AB KAMPAS -->
-                    <div class="p-3.5 bg-tractorBg border border-tractorBorder rounded-xl space-y-3">
-                        <div class="flex items-center justify-between">
-                            <span class="font-extrabold uppercase text-[11px] text-green-400">📐 AutoTrac™ Vagų (AB Linijos) Nustatymas</span>
-                            <button type="button" id="btn-auto-optimal-angle" style="background-color: #2E7D32; color: #FFFFFF;" class="px-2.5 py-1 hover:opacity-90 rounded-lg text-[10px] font-extrabold transition cursor-pointer shadow-sm">
-                                ⚡ Pagal ilgiausią kraštinę
+                    <div class="p-3 bg-tractorBg border border-tractorBorder rounded-xl space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-extrabold uppercase text-[10.5px] text-green-400 truncate">📐 AutoTrac™ Vagų Nustatymas</span>
+                            <button type="button" id="btn-auto-optimal-angle" style="background-color: #2E7D32; color: #FFFFFF;" class="px-2.5 py-1 hover:opacity-90 rounded-lg text-[10px] font-extrabold transition cursor-pointer shadow-sm whitespace-nowrap flex-shrink-0">
+                                ⚡ Ilgiausia kraštinė
                             </button>
                         </div>
 
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <div class="space-y-1">
-                                <label class="text-[11px] font-bold text-slate-300 block truncate">Padargo plotis (m)</label>
+                        <div class="wo-grid-3">
+                            <div class="space-y-0.5">
+                                <label class="text-[10.5px] font-bold text-slate-300 block truncate">Plotis (m)</label>
                                 <input id="order-implement-width" type="number" step="0.5" min="1.5" max="48" value="4.0"
-                                    class="w-full h-10 bg-tractorSurface border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                    class="w-full h-9 bg-tractorSurface border border-tractorBorder rounded-xl px-2.5 font-mono font-bold outline-none" style="color: var(--text-main);">
                             </div>
-                            <div class="space-y-1">
-                                <label class="text-[11px] font-bold text-sky-400 block truncate" title="Atstumas nuo RTK antenos iki padargo darbinės linijos (+ už kabinos, − priekyje kombainui)">Nuo antenos (m)</label>
+                            <div class="space-y-0.5">
+                                <label class="text-[10.5px] font-bold text-sky-400 block truncate" title="Atstumas nuo RTK antenos iki padargo (+ už galo, − priekyje kombainui)">Nuo ant. (m)</label>
                                 <input id="order-implement-offset" type="number" step="0.1" min="-6" max="15" value="3.0"
-                                    class="w-full h-10 bg-tractorSurface border border-tractorBorder focus:border-sky-400 rounded-xl px-3 font-mono font-bold text-sky-300 outline-none">
+                                    class="w-full h-9 bg-tractorSurface border border-tractorBorder focus:border-sky-400 rounded-xl px-2.5 font-mono font-bold text-sky-300 outline-none">
                             </div>
-                            <div class="space-y-1">
-                                <label class="text-[11px] font-bold text-slate-300 block truncate">Savikaina (€)</label>
+                            <div class="space-y-0.5">
+                                <label class="text-[10.5px] font-bold text-slate-300 block truncate">Savik. (€)</label>
                                 <input id="order-cost-input" type="number" step="1" value="0"
-                                    class="w-full h-10 bg-tractorSurface border border-tractorBorder rounded-xl px-3 font-mono font-bold text-amber-500 outline-none">
+                                    class="w-full h-9 bg-tractorSurface border border-tractorBorder rounded-xl px-2.5 font-mono font-bold text-amber-500 outline-none">
                             </div>
                         </div>
 
-                        <div id="lbl-implement-offset-hint" class="text-[10.5px] text-slate-400 bg-tractorSurface/60 border border-tractorBorder/50 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
-                            <span>📍 Pakabinamas padargas <strong class="text-sky-400 font-mono">3.0 m</strong> UŽ RTK antenos</span>
-                            <span class="text-[10px] text-slate-500 whitespace-nowrap">+ už galo • − priekyje</span>
+                        <div id="lbl-implement-offset-hint" class="text-[10px] text-slate-400 bg-tractorSurface/60 border border-tractorBorder/50 rounded-lg px-2 py-1 flex items-center justify-between gap-2">
+                            <span>📍 Pakabinamas <strong class="text-sky-400 font-mono">3.0 m</strong> už antenos</span>
+                            <span class="text-[9.5px] text-slate-500 whitespace-nowrap">+ gale • − priek.</span>
                         </div>
 
-                        <div class="space-y-1">
-                            <div class="flex justify-between text-[11px] font-bold">
-                                <span class="text-slate-300">🧭 Važiavimo vagų kryptis (AB kampas):</span>
+                        <div class="space-y-0.5">
+                            <div class="flex justify-between text-[10.5px] font-bold">
+                                <span class="text-slate-300">🧭 Vagų kryptis (AB):</span>
                                 <strong id="lbl-ab-angle-val" class="font-mono text-amber-500">90°</strong>
                             </div>
                             <input id="order-ab-angle-slider" type="range" min="0" max="179" step="1" value="90"
                                 class="w-full accent-tractorPrimary cursor-pointer h-2 bg-zinc-800 rounded-lg">
-                            <div class="flex justify-between text-[10px] text-slate-400 font-mono">
+                            <div class="flex justify-between text-[9.5px] text-slate-400 font-mono">
                                 <span>0° (Š–P)</span>
                                 <span>45°</span>
                                 <span>90° (R–V)</span>
@@ -575,30 +673,30 @@ export function renderTractorWorkOrdersSection() {
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-tractorBorder/50">
+                        <div class="wo-headland-grid pt-2 border-t border-tractorBorder/50">
                             <div class="space-y-1">
-                                <label class="text-[11px] font-bold text-slate-300 block">🔄 Galulaukė (ratai aplink lauką)</label>
-                                <select id="order-headland-select" class="w-full h-9 bg-tractorSurface border border-tractorBorder rounded-lg px-2.5 font-bold outline-none cursor-pointer" style="color: var(--text-main);">
-                                    <option value="0">0 ratų (tik saugi W/2 įtrauka)</option>
-                                    <option value="1" selected>1 ratas aplink lauką (John Deere std.)</option>
-                                    <option value="2">2 ratai aplink lauką (plati galulaukė)</option>
+                                <label class="text-[10.5px] font-bold text-slate-300 block">🔄 Galulaukė</label>
+                                <select id="order-headland-select" class="w-full h-9 bg-tractorSurface border border-tractorBorder rounded-lg px-2 font-bold outline-none cursor-pointer text-[11px]" style="color: var(--text-main);">
+                                    <option value="0">0 ratų (be galulaukės)</option>
+                                    <option value="1" selected>1 ratas aplink lauką</option>
+                                    <option value="2">2 ratai (plati galulaukė)</option>
                                 </select>
-                                <label class="flex items-center gap-1.5 text-[11px] font-bold text-sky-400 cursor-pointer pt-1 select-none">
+                                <label class="flex items-center gap-1.5 text-[10.5px] font-bold text-sky-400 cursor-pointer pt-0.5 select-none">
                                     <input id="order-show-headland-swath" type="checkbox" checked class="w-3.5 h-3.5 accent-sky-400 cursor-pointer">
-                                    <span>☑️ Rodyti galulaukės padengimą</span>
+                                    <span>Rodyti galulaukės padengimą</span>
                                 </label>
                             </div>
                             <div class="space-y-1">
-                                <div class="flex justify-between text-[11px] font-bold">
+                                <div class="flex justify-between text-[10.5px] font-bold">
                                     <span class="text-slate-300">↔️ Pastumti vagas:</span>
                                     <strong id="lbl-ab-shift-val" class="font-mono text-sky-400">0.0 m</strong>
                                 </div>
-                                <div class="grid grid-cols-5 gap-1">
-                                    <button type="button" data-shift="-0.5" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] cursor-pointer" style="color: var(--text-main);">-0.5</button>
-                                    <button type="button" data-shift="-0.1" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] cursor-pointer" style="color: var(--text-main);">-0.1</button>
-                                    <button type="button" data-shift="reset" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] text-amber-400 cursor-pointer">0</button>
-                                    <button type="button" data-shift="0.1" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] cursor-pointer" style="color: var(--text-main);">+0.1</button>
-                                    <button type="button" data-shift="0.5" class="btn-ab-shift h-9 bg-tractorSurface hover:bg-tractorCard border border-tractorBorder rounded-lg font-mono font-bold text-[10px] cursor-pointer" style="color: var(--text-main);">+0.5</button>
+                                <div class="wo-shift-row">
+                                    <button type="button" data-shift="-0.5" class="btn-ab-shift wo-shift-btn bg-tractorSurface border border-tractorBorder" style="color: var(--text-main);">-0.5</button>
+                                    <button type="button" data-shift="-0.1" class="btn-ab-shift wo-shift-btn bg-tractorSurface border border-tractorBorder" style="color: var(--text-main);">-0.1</button>
+                                    <button type="button" data-shift="reset" class="btn-ab-shift wo-shift-btn bg-tractorSurface border border-tractorBorder text-amber-400">0</button>
+                                    <button type="button" data-shift="0.1" class="btn-ab-shift wo-shift-btn bg-tractorSurface border border-tractorBorder" style="color: var(--text-main);">+0.1</button>
+                                    <button type="button" data-shift="0.5" class="btn-ab-shift wo-shift-btn bg-tractorSurface border border-tractorBorder" style="color: var(--text-main);">+0.5</button>
                                 </div>
                                 <input id="order-ab-shift-input" type="hidden" value="0">
                             </div>
@@ -606,37 +704,37 @@ export function renderTractorWorkOrdersSection() {
                     </div>
 
                     <!-- 5. DATA IR PASTABA -->
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div class="space-y-1">
-                            <label class="font-bold uppercase text-slate-300 block">Planuojama darbo data</label>
+                    <div class="wo-grid-2">
+                        <div class="space-y-0.5">
+                            <label class="font-bold uppercase text-[10px] text-slate-300 block truncate">Darbo data</label>
                             <input id="order-date-input" type="date" value="${todayStr}"
-                                class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 font-mono font-bold outline-none" style="color: var(--text-main);">
+                                class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-xl px-2 font-mono font-bold outline-none text-[11px]" style="color: var(--text-main);">
                         </div>
-                        <div class="space-y-1">
-                            <label class="font-bold uppercase text-slate-300 block">Komentaras traktorininkui</label>
-                            <input id="order-notes-input" type="text" placeholder="Pvz.: Saugoti melioracijos žiotis..."
-                                class="w-full h-10 bg-tractorBg border border-tractorBorder rounded-xl px-3 outline-none" style="color: var(--text-main);">
+                        <div class="space-y-0.5">
+                            <label class="font-bold uppercase text-[10px] text-slate-300 block truncate">Komentaras</label>
+                            <input id="order-notes-input" type="text" placeholder="Pastaba traktorininkui..."
+                                class="w-full h-9 bg-tractorBg border border-tractorBorder rounded-xl px-2.5 outline-none text-[11px]" style="color: var(--text-main);">
                         </div>
                     </div>
 
-                    <!-- 2 VEIKSMO MYGTUKAI -->
-                    <div class="pt-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button type="submit" id="btn-save-planned-order" class="w-full h-12 bg-tractorPrimary hover:bg-tractorPrimaryHover text-white font-extrabold rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer flex items-center justify-center gap-1.5">
-                            <span>📅</span> <span>Išsaugoti Planą</span>
+                    <!-- 2 VEIKSMO MYGTUKAI VIENOJE EILUTĖJE -->
+                    <div class="pt-0.5 wo-grid-2">
+                        <button type="submit" id="btn-save-planned-order" class="wo-btn-save">
+                            <span>📅</span> <span>Išsaugoti</span>
                         </button>
 
-                        <button type="submit" id="btn-send-order-now" class="w-full h-12 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow-lg transition cursor-pointer flex items-center justify-center gap-1.5">
-                            <span>📡</span> <span>Siųsti į Kabiną Dabar</span>
+                        <button type="submit" id="btn-send-order-now" class="wo-btn-send">
+                            <span>📡</span> <span>Į Kabiną</span>
                         </button>
                     </div>
                 </form>
             </div>
 
             <!-- DEŠINĖ PUSĖ: 1) VAGŲ PATIKROS ŽEMĖLAPIS + SĖJOS LOGISTIKA + 2) DARBŲ ŽURNALAS -->
-            <div class="space-y-5">
+            <div class="space-y-4">
                 
-                <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-tractorBorder/70 pb-2.5">
+                <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-3.5 sm:p-4 shadow-xl space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-tractorBorder/70 pb-2">
                         <div>
                             <span class="text-[10px] font-black uppercase tracking-widest text-green-500 block">AutoTrac™ Guidance & Logistikos Patikra</span>
                             <h3 class="font-oswald text-lg font-bold uppercase tracking-wide" style="color: var(--text-main);">
@@ -648,10 +746,10 @@ export function renderTractorWorkOrdersSection() {
                         </span>
                     </div>
 
-                    <div id="order-ab-preview-map" style="width: 100%; height: 310px; min-height: 310px; border-radius: 14px; overflow: hidden; border: 1.5px solid var(--border-color); background: #0f1712; position: relative; z-index: 10;"></div>
+                    <div id="order-ab-preview-map" class="wo-preview-map"></div>
 
                     <!-- 2 ATSKIRI KABINOS NAVIGATORIAUS MYGTUKAI: REALUS DARBAS vs DEMO SIMULIATORIUS -->
-                    <div class="cabin-launch-grid pt-0.5">
+                    <div class="cabin-launch-grid">
                         <button type="button" id="btn-open-cabin-nav-real" class="cabin-launch-btn cabin-launch-real">
                             <div class="cabin-launch-icon" style="background: rgba(255,255,255,0.16); border: 1px solid rgba(134,239,172,0.45);">
                                 🚜
@@ -664,7 +762,7 @@ export function renderTractorWorkOrdersSection() {
                                     </span>
                                 </div>
                                 <span id="lbl-cabin-real-status" class="text-[11px] font-semibold block truncate" style="color: #DCFCE7;">
-                                    Tik su RTK / GPS (≤ 100 m nuo lauko)
+                                    RTK (±2 cm) arba Įrenginio GPS (≤ 100 m)
                                 </span>
                             </div>
                         </button>
@@ -684,59 +782,59 @@ export function renderTractorWorkOrdersSection() {
                         </button>
                     </div>
 
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs pt-1">
+                    <div class="wo-stats-grid text-xs">
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
-                            <span class="text-[10px] text-slate-400 uppercase font-bold block">Vagos / Apsisukimai</span>
+                            <span class="text-[10px] text-slate-400 uppercase font-bold block truncate">Vagos / Apsisukimai</span>
                             <strong id="prev-stat-passes" class="font-mono font-bold text-sm text-green-500">0 vagų</strong>
                             <span id="prev-stat-turns" class="text-[10px] text-slate-400 block">0 apsisukimų</span>
                         </div>
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
-                            <span class="text-[10px] text-slate-400 uppercase font-bold block">Traktoriaus Kelias</span>
+                            <span class="text-[10px] text-slate-400 uppercase font-bold block truncate">Traktoriaus Kelias</span>
                             <strong id="prev-stat-dist" class="font-mono font-bold text-sm" style="color: var(--text-main);">0.0 km</strong>
                             <span id="prev-stat-time" class="text-[10px] text-amber-500 font-mono block">~0.0 val.</span>
                         </div>
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
-                            <span class="text-[10px] text-slate-400 uppercase font-bold block">Dyzelino Sąnaudos</span>
+                            <span class="text-[10px] text-slate-400 uppercase font-bold block truncate">Dyzelino Sąnaudos</span>
                             <strong id="prev-stat-fuel" class="font-mono font-bold text-sm text-green-500">~0 L</strong>
-                            <span id="prev-stat-fuel-price-src" class="text-[10px] text-slate-400 block">Kuro kaina tikrinama...</span>
+                            <span id="prev-stat-fuel-price-src" class="text-[10px] text-slate-400 block truncate">Kuro kaina...</span>
                         </div>
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
-                            <span class="text-[10px] text-slate-400 uppercase font-bold block">Bendra Savikaina</span>
+                            <span class="text-[10px] text-slate-400 uppercase font-bold block truncate">Bendra Savikaina</span>
                             <strong id="prev-stat-cost" class="font-mono font-bold text-sm text-amber-500">~0 €</strong>
-                            <span id="prev-stat-cost-sub" class="text-[10px] text-slate-400 block">Visos sąnaudos</span>
+                            <span id="prev-stat-cost-sub" class="text-[10px] text-slate-400 block truncate">Visos sąnaudos</span>
                         </div>
                     </div>
 
-                    <div id="seed-order-logistics-summary" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs pt-2 border-t border-tractorBorder/70">
+                    <div id="seed-order-logistics-summary" class="hidden wo-stats-grid text-xs pt-2 border-t border-tractorBorder/70">
                         <div class="bg-green-500/10 border border-green-500/40 rounded-xl p-2.5 space-y-0.5">
-                            <span class="text-[10px] text-green-400 uppercase font-extrabold block">🛍️ Reikės Didmaišių (po 500 kg)</span>
+                            <span class="text-[10px] text-green-400 uppercase font-extrabold block">🛍️ Didmaišiai (500 kg)</span>
                             <strong id="seed-sum-total-weight" class="font-mono font-black text-xs sm:text-sm block" style="color: var(--text-main);">0.00 t</strong>
                             <span id="seed-sum-bigbags" class="text-[11px] text-green-400 font-bold block">0 didmaišių</span>
                             <span id="seed-sum-fert-bags-line" class="hidden text-[11px] text-amber-400 font-bold block">+ Trąšos: 0 t (0 didm.)</span>
                         </div>
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
-                            <span class="text-[10px] text-slate-400 uppercase font-bold block">🚜 Sėkladėžės Pildymai</span>
+                            <span class="text-[10px] text-slate-400 uppercase font-bold block">🚜 Sėkladėžė</span>
                             <strong id="seed-sum-hoppers" class="font-mono font-bold text-sm" style="color: var(--text-main);">0 kartai</strong>
                             <span id="seed-sum-hopper-cap" class="text-[10px] text-slate-400 block">Bunkeris: 3000 kg</span>
                         </div>
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
-                            <span class="text-[10px] text-amber-400 uppercase font-bold block">🛤️ Technologinės Vėžės</span>
+                            <span class="text-[10px] text-amber-400 uppercase font-bold block">🛤️ Tech. Vėžės</span>
                             <strong id="seed-sum-tramlines" class="font-mono font-bold text-sm text-amber-400">Kas 4-ą vagą</strong>
                             <span id="seed-sum-tramlines-cnt" class="text-[10px] text-slate-400 block">0 vėžių lauke</span>
                         </div>
                         <div class="bg-tractorBg border border-tractorBorder rounded-xl p-2.5">
-                            <span class="text-[10px] text-slate-400 uppercase font-bold block">💶 Sėklos + Trąšų Biudžetas</span>
+                            <span class="text-[10px] text-slate-400 uppercase font-bold block">💶 Biudžetas</span>
                             <strong id="seed-sum-materials-cost" class="font-mono font-bold text-sm text-amber-400">0 €</strong>
                             <span id="seed-sum-fert-extra" class="text-[10px] text-slate-400 block">Be startinių trąšų</span>
                         </div>
                     </div>
                 </div>
 
-                <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-5 shadow-xl space-y-3.5">
-                    <div class="border-b border-tractorBorder/70 pb-3 flex flex-wrap items-center justify-between gap-2">
+                <div class="bg-tractorSurface border-2 border-tractorBorder rounded-2xl p-4 shadow-xl space-y-3">
+                    <div class="border-b border-tractorBorder/70 pb-2.5 flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <span class="text-[10px] font-black uppercase tracking-widest text-green-500 block">Planai ➔ Siuntimas į kabiną ➔ Darbų Žurnalas</span>
-                            <h3 class="font-oswald text-xl font-bold uppercase tracking-wide flex items-center gap-2" style="color: var(--text-main);">
+                            <h3 class="font-oswald text-lg sm:text-xl font-bold uppercase tracking-wide flex items-center gap-2" style="color: var(--text-main);">
                                 <span>📋</span> Suplanuoti, Vykdomi ir Atlikti Darbai
                             </h3>
                         </div>
@@ -757,7 +855,6 @@ export function renderTractorWorkOrdersSection() {
 }
 
 export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, getDeereStateFn, onVraRateSent) {
-    const tractorSel = document.getElementById('order-tractor-select');
     const catSel = document.getElementById('order-category-select');
     const fieldWrap = document.getElementById('box-order-field-wrap');
     const vraBox = document.getElementById('box-order-vra-select');
@@ -800,13 +897,13 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const safeV = Number.isFinite(v) ? v : 3.0;
         let desc = '';
         if (safeV < -0.05) {
-            desc = `🌾 Priekinis padargas / pjaunamoji <strong class="text-amber-400 font-mono">${Math.abs(safeV).toFixed(1)} m</strong> PRIEŠ RTK anteną`;
+            desc = `🌾 Priekinis <strong class="text-amber-400 font-mono">${Math.abs(safeV).toFixed(1)} m</strong> PRIEŠ anteną`;
         } else if (safeV >= 3.8) {
-            desc = `🚜 Prikabinamas padargas <strong class="text-sky-400 font-mono">${safeV.toFixed(1)} m</strong> UŽ RTK antenos`;
+            desc = `🚜 Prikabinamas <strong class="text-sky-400 font-mono">${safeV.toFixed(1)} m</strong> už antenos`;
         } else {
-            desc = `📍 Pakabinamas padargas <strong class="text-sky-400 font-mono">${safeV.toFixed(1)} m</strong> UŽ RTK antenos`;
+            desc = `📍 Pakabinamas <strong class="text-sky-400 font-mono">${safeV.toFixed(1)} m</strong> už antenos`;
         }
-        el.innerHTML = `<span>${desc}</span><span class="text-[10px] text-slate-500 whitespace-nowrap">+ už galo • − priekyje</span>`;
+        el.innerHTML = `<span>${desc}</span><span class="text-[9.5px] text-slate-500 whitespace-nowrap">+ gale • − priek.</span>`;
     };
 
     const loadLiveMarketAndClassifier = async () => {
@@ -1041,7 +1138,6 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         updateRealCabinButtonStatusUi();
     }, 2500);
 
-    tractorSel?.addEventListener('change', updateRealCabinButtonStatusUi);
     offsetInp?.addEventListener('input', updateImplementOffsetHint);
 
     document.querySelector('.tractor-subtab-btn[data-subtab="orders"]')?.addEventListener('click', () => {
@@ -1352,7 +1448,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         }
     });
 
-    // 🎮 1. DEMO SIMULIATORIAUS MYGTUKAS (visada leidžiamas testavimui / modeliavimui)
+    // 🎮 1. DEMO SIMULIATORIAUS MYGTUKAS
     document.getElementById('btn-open-cabin-nav-demo')?.addEventListener('click', () => {
         const f = getActiveTargetField();
         if (!f || !Array.isArray(f.polygonCoordinates) || f.polygonCoordinates.length < 3) {
@@ -1364,7 +1460,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         }));
     });
 
-    // 🚜 2. REALAUS KABINOS GPS NAVIGATORIAUS MYGTUKAS (RTK / Teltonika 4G / Telefono GPS + ≤ 100 m)
+    // 🚜 2. REALAUS KABINOS GPS NAVIGATORIAUS MYGTUKAS (TIK JurgisAgro RTK arba Įrenginio GPS + ≤ 100 m + BOTTOM SHEET)
     document.getElementById('btn-open-cabin-nav-real')?.addEventListener('click', async () => {
         const f = getActiveTargetField();
         if (!f || !Array.isArray(f.polygonCoordinates) || f.polygonCoordinates.length < 3) {
@@ -1375,40 +1471,44 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
         const btn = document.getElementById('btn-open-cabin-nav-real');
         const subEl = document.getElementById('lbl-cabin-real-status');
         if (btn) btn.disabled = true;
-        if (subEl) subEl.textContent = '⏳ Tikrinamas RTK / GPS ryšys ir atstumas...';
+        if (subEl) subEl.textContent = '⏳ Tikrinamas RTK / Įrenginio GPS ir atstumas...';
 
         try {
-            const { tractorName, brandKey } = getSelectedTractorInfo();
-            const resolved = await resolveRealCabinGpsPosition(tractorName, brandKey);
+            const { tractorName } = getSelectedTractorInfo();
+            const resolved = await resolveRealCabinGpsPosition(tractorName);
 
             if (!resolved.ok) {
-                showDialog(
-                    "Realus kabinos režimas nepasiekiamas",
-                    `${resolved.reasonHtml}<br><br>Norėdami peržiūrėti vagas, sekcijas ar pasibandyti valdymą – galite paleisti <strong>GPS Simuliatorių (Demo)</strong>.`,
-                    "📡",
-                    () => {
+                openCabinGuardBottomSheet({
+                    icon: '📡',
+                    title: 'Neprisijungta prie RTK arba GPS',
+                    bodyHtml: `${resolved.reasonHtml}<br><br>Norėdami peržiūrėti vagas, sekcijas ar pasibandyti valdymą – galite paleisti <strong>GPS Simuliatorių (Demo)</strong>.`,
+                    primaryLabel: '🎮 Atidaryti Demo',
+                    primaryVariant: 'sky',
+                    secondaryLabel: 'Uždaryti',
+                    onPrimary: () => {
                         openTractorCabinNavigator(buildCabinNavigatorConfig(f, { launchMode: 'demo' }));
-                    },
-                    false
-                );
+                    }
+                });
                 return;
             }
 
             const distM = getDistanceToFieldPolygonMeters(resolved.lat, resolved.lng, f.polygonCoordinates);
             if (!Number.isFinite(distM) || distM > MAX_REAL_CABIN_DISTANCE_M) {
                 const distLabel = formatDistanceMeters(distM);
-                showDialog(
-                    "Esate per toli nuo pasirinkto lauko",
-                    `GPS šaltinis: <strong>${resolved.label}</strong><br>` +
-                    `Atstumas iki lauko <strong>„${f.name}“</strong> ribos: <strong style="color:#F59E0B;">${distLabel}</strong>.<br><br>` +
-                    `Realus kabinos GPS navigatorius atidaromas tik esant lauke arba ne toliau nei <strong>${MAX_REAL_CABIN_DISTANCE_M} m</strong> nuo jo ribos.<br><br>` +
-                    `Patvirtinę galite iškart atidaryti <strong>GPS Simuliatorių (Demo)</strong>.`,
-                    "📍",
-                    () => {
+                openCabinGuardBottomSheet({
+                    icon: '📍',
+                    title: 'Esate per toli nuo lauko',
+                    bodyHtml:
+                        `GPS šaltinis: <strong style="color:#FFFFFF;">${resolved.label}</strong><br>` +
+                        `Atstumas iki lauko <strong style="color:#FFFFFF;">„${f.name}“</strong> ribos: <strong style="color:#F59E0B;">${distLabel}</strong>.<br><br>` +
+                        `Realus kabinos GPS navigatorius atidaromas tik esant lauke arba ne toliau nei <strong style="color:#4ADE80;">${MAX_REAL_CABIN_DISTANCE_M} m</strong> nuo jo ribos.`,
+                    primaryLabel: '🎮 Atidaryti Demo',
+                    primaryVariant: 'sky',
+                    secondaryLabel: 'Uždaryti',
+                    onPrimary: () => {
                         openTractorCabinNavigator(buildCabinNavigatorConfig(f, { launchMode: 'demo' }));
-                    },
-                    false
-                );
+                    }
+                });
                 return;
             }
 
@@ -1419,7 +1519,7 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
                     launchMode: 'real',
                     gpsSource: resolved.source,
                     gpsSourceLabel: resolved.label,
-                    tractorName: resolved.tractorName || tractorName,
+                    tractorName: tractorName,
                     initialPosition: {
                         lat: resolved.lat,
                         lng: resolved.lng,
@@ -1437,18 +1537,20 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
                 return;
             }
 
-            // ⚠️ Jei NE RTK (Teltonika 4G GPS arba Telefono GPS) – sąžiningas įspėjimas apie 3–5 m tikslumą
-            showDialog(
-                "Standartinis GPS tikslumas (3–5 m)",
-                `Prisijungėte per <strong>${resolved.label}</strong> (be RTK).<br><br>` +
-                `Įprastas GPS duoda tik <strong style="color:#F59E0B;">3–5 metrų tikslumą</strong>, todėl <strong>netinka tiksliai sėjai, purškimui ar tręšimui</strong>.<br><br>` +
-                `Šis režimas tinka tik apytiksliai orientacijai – matyti, kurioje lauko pusėje esate ir kur apytiksliai atlikote darbus.<br><br>` +
-                `Norint pasiekti <strong style="color:#4ADE80;">±2 cm tikslumą</strong> vagoms ir sekcijoms, reikalinga <strong>JurgisAgro RTK</strong> įranga.<br><br>` +
-                `<em>Patvirtinkite, jei supratote ir norite tęsti su įprastu GPS.</em>`,
-                "⚠️",
-                openRealNow,
-                false
-            );
+            // ⚠️ Jei NE RTK (Telefono / Planšetės / Kompiuterio GPS) – sąžiningas Bottom Sheet perspėjimas
+            openCabinGuardBottomSheet({
+                icon: '⚠️',
+                title: 'Standartinis GPS tikslumas (3–5 m)',
+                bodyHtml:
+                    `Prisijungėte per <strong style="color:#FFFFFF;">${resolved.label}</strong> (be RTK).<br><br>` +
+                    `Įprastas GPS duoda tik <strong style="color:#F59E0B;">3–5 metrų tikslumą</strong>, todėl <strong>netinka tiksliai sėjai, purškimui ar tręšimui</strong>.<br><br>` +
+                    `Šis režimas tinka tik apytiksliai orientacijai – matyti, kurioje lauko dalyje esate ir kur apytiksliai atlikote darbus.<br><br>` +
+                    `Norint pasiekti <strong style="color:#4ADE80;">±2 cm tikslumą</strong> vagoms ir sekcijoms, reikalinga <strong>JurgisAgro RTK</strong> įranga.`,
+                primaryLabel: '✅ Supratau, tęsti su GPS',
+                primaryVariant: 'amber',
+                secondaryLabel: 'Atšaukti',
+                onPrimary: openRealNow
+            });
         } finally {
             if (btn) btn.disabled = false;
             updateRealCabinButtonStatusUi();
@@ -1458,8 +1560,8 @@ export async function bindWorkOrdersEvents(currentUser, userData, getFieldsFn, g
     listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, widthInp, offsetInp, angleSlider, angleLbl, fieldSel, headlandSel, shiftInp, shiftLbl);
 }
 
-async function resolveRealCabinGpsPosition(selectedTractorName, selectedBrandKey) {
-    // 1. Pirmiausia tikriname Android RTK (Bluetooth / USB-C)
+async function resolveRealCabinGpsPosition(selectedTractorName) {
+    // 1. Pirmiausia tikriname JurgisAgro RTK (Android Bluetooth / USB-C)
     const immediateRtk = getLatestNativeRtkFix();
     if (immediateRtk && (Date.now() - immediateRtk.ts <= RTK_FRESHNESS_MS)) {
         return {
@@ -1508,49 +1610,66 @@ async function resolveRealCabinGpsPosition(selectedTractorName, selectedBrandKey
                 headingDeg: waitedFix.headingDeg ?? null
             };
         }
+
+        return {
+            ok: false,
+            reasonHtml: `<strong style="color:#FACC15;">RTK imtuvas prijungtas, bet dar negaunamos palydovų koordinatės.</strong><br>Palaukite kelias sekundes atviroje vietoje po dangumi.`
+        };
     }
 
-    // 2. Jei RTK nėra – tikriname Teltonika 4G GPS (JurgisAgro 4G GPS)
-    const teltonikaFix = findActiveTeltonikaFix(selectedBrandKey === 'jurgis_gps' ? selectedTractorName : null);
-    if (teltonikaFix) {
-        return { ok: true, ...teltonikaFix };
-    }
-
-    // 3. Jei nėra nei RTK, nei Teltonika – patikriname telefono / planšetės GPS (tik realų GPS <= 60 m tikslumu)
+    // 2. Jei RTK neprijungtas – tikriname Telefono / Planšetės / Kompiuterio GPS
     if (navigator.geolocation) {
-        const phoneFix = await new Promise((resolve) => {
+        const deviceResult = await new Promise((resolve) => {
             navigator.geolocation.getCurrentPosition(
                 (pos) => {
                     const acc = Number(pos.coords.accuracy || 999);
-                    if (acc <= 60 && Number.isFinite(pos.coords.latitude) && Number.isFinite(pos.coords.longitude)) {
+                    if (Number.isFinite(pos.coords.latitude) && Number.isFinite(pos.coords.longitude)) {
+                        if (acc <= MAX_DEVICE_GPS_ACCURACY_M) {
+                            resolve({
+                                ok: true,
+                                source: 'phone',
+                                tractorName: selectedTractorName,
+                                label: `Įrenginio GPS (±${Math.max(3, Math.round(acc))} m)`,
+                                lat: pos.coords.latitude,
+                                lng: pos.coords.longitude,
+                                acc,
+                                speedKmh: pos.coords.speed ? pos.coords.speed * 3.6 : 0,
+                                headingDeg: (pos.coords.heading !== null && Number.isFinite(pos.coords.heading)) ? pos.coords.heading : null
+                            });
+                        } else {
+                            resolve({
+                                ok: false,
+                                reasonHtml:
+                                    `Šis įrenginys grąžina tik netikslią tinklo / IP vietą (<strong style="color:#F59E0B;">±${Math.round(acc)} m</strong> paklaida), o ne realų GPS.<br>` +
+                                    `Prijunkite <strong>JurgisAgro RTK</strong> arba naudokite telefoną / planšetę su įjungtu GPS lauke.`
+                            });
+                        }
+                    } else {
+                        resolve(null);
+                    }
+                },
+                (err) => {
+                    if (err && err.code === 1) {
                         resolve({
-                            ok: true,
-                            source: 'phone',
-                            tractorName: selectedTractorName,
-                            label: `Telefono / Planšetės GPS (±${Math.max(3, Math.round(acc))} m)`,
-                            lat: pos.coords.latitude,
-                            lng: pos.coords.longitude,
-                            acc,
-                            speedKmh: pos.coords.speed ? pos.coords.speed * 3.6 : 0,
-                            headingDeg: (pos.coords.heading !== null && Number.isFinite(pos.coords.heading)) ? pos.coords.heading : null
+                            ok: false,
+                            reasonHtml: `Naršyklėje arba įrenginyje <strong>užblokuotas vietos (GPS) leidimas</strong>.<br>Įjunkite GPS leidimą arba prijunkite <strong>JurgisAgro RTK</strong>.`
                         });
                     } else {
                         resolve(null);
                     }
                 },
-                () => resolve(null),
-                { enableHighAccuracy: true, timeout: 4500, maximumAge: 5000 }
+                { enableHighAccuracy: true, timeout: 5000, maximumAge: 5000 }
             );
         });
-        if (phoneFix) return phoneFix;
+        if (deviceResult) return deviceResult;
     }
 
-    // 4. Nėra jokio aktyvaus GPS ar RTK
+    // 3. Nėra jokio aktyvaus RTK ar įrenginio GPS
     return {
         ok: false,
         reasonHtml:
-            `Neaptiktas aktyvus <strong>JurgisAgro RTK</strong>, <strong>Teltonika 4G GPS</strong> arba telefono GPS signalas.<br>` +
-            `Prijunkite RTK imtuvą, pasirinkite aktyvią 4G GPS techniką arba įjunkite vietos nustatymą įrenginyje.`
+            `Neaptiktas aktyvus <strong>JurgisAgro RTK</strong> arba <strong>įrenginio GPS</strong> signalas.<br>` +
+            `Prijunkite RTK imtuvą (Bluetooth / USB-C) arba įjunkite tikslią įrenginio GPS vietą.`
     };
 }
 
@@ -2019,7 +2138,7 @@ function listenToAllWorkOrders(currentUser, getFieldsFn, recalculateAllPreview, 
             }
 
             return `
-                <div class="p-4 bg-tractorBg rounded-2xl border ${borderClass} space-y-2.5 shadow-md">
+                <div class="p-3.5 bg-tractorBg rounded-2xl border ${borderClass} space-y-2 shadow-md">
                     <div class="flex flex-wrap items-start justify-between gap-2">
                         <div class="space-y-1">
                             <div class="flex items-center gap-2 flex-wrap">
